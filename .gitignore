@@ -1,0 +1,35 @@
+# Build outputs
+**/bin/
+**/obj/
+outputs/
+
+# Visual Studio / user-specific files
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# JetBrains Rider
+.idea/
+*.sln.iml
+
+# Test and coverage artifacts
+TestResults/
+coverage/
+*.coverage
+*.coveragexml
+
+# Logs and temporary files
+*.log
+*.tmp
+~$*
+
+# PLC source exports and generated spreadsheets
+*.Device.Application.xml
+*.xlsx
+*.xls
+
+# OS metadata
+.DS_Store
+Thumbs.db

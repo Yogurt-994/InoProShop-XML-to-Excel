@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>InoXmlExcel</AssemblyName>
+    <RootNamespace>InoXmlExcel</RootNamespace>
+    <Version>1.1.0</Version>
+    <Authors>PLC Symbol Excel</Authors>
+    <Description>InoProShop symbol configuration XML to Excel converter.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ClosedXML" Version="0.105.0" />
+  </ItemGroup>
+</Project>

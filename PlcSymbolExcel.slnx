@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/InoXmlExcel/InoXmlExcel.csproj" />
+  <Project Path="tests/InoXmlExcel.Tests/InoXmlExcel.Tests.csproj" />
+</Solution>

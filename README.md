@@ -1,6 +1,6 @@
 # PLC XML 转 Excel
 
-面向汇川 AC702 与 InoProShop 符号配置导出文件的 Windows 桌面转换工具。
+面向汇川中型PLC/InoProShop 符号配置导出文件的 Windows 桌面转换工具。
 
 ## 功能
 

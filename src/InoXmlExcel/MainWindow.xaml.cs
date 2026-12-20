@@ -21,7 +21,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         SymbolGrid.ItemsSource = _visibleSymbols;
-        GroupFilter.Items.Add("全部分组");
+        GroupFilter.Items.Add("全部变量表");
         GroupFilter.SelectedIndex = 0;
     }
 
@@ -56,7 +56,7 @@ public partial class MainWindow : Window
             GroupCountText.Text = parsed.GroupCount.ToString("N0");
 
             GroupFilter.Items.Clear();
-            GroupFilter.Items.Add("全部分组");
+            GroupFilter.Items.Add("全部变量表");
             foreach (var group in parsed.Symbols.Select(x => x.Group).Distinct().OrderBy(x => x, StringComparer.CurrentCulture))
                 GroupFilter.Items.Add(group);
             GroupFilter.SelectedIndex = 0;
@@ -139,7 +139,7 @@ public partial class MainWindow : Window
         var mappedOnly = MappedOnlyCheck.IsChecked == true;
         var query = _result.Symbols.AsEnumerable();
 
-        if (!string.IsNullOrWhiteSpace(group) && group != "全部分组")
+        if (!string.IsNullOrWhiteSpace(group) && group != "全部变量表")
             query = query.Where(x => x.Group == group);
         if (mappedOnly)
             query = query.Where(x => x.HasMapping);

@@ -50,9 +50,9 @@
                         <TextBlock x:Name="ProjectNameText" Text="-" Margin="0,13,0,0" FontWeight="SemiBold" TextWrapping="Wrap" />
                         <TextBlock x:Name="ProjectMetaText" Text="选择文件后显示项目信息" Margin="0,5,0,0" Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap" />
                         <Separator Margin="0,14,0,12" Background="{StaticResource LineBrush}" />
-                        <CheckBox x:Name="GroupSheetsCheck" IsChecked="True" Content="每个分组生成独立工作表" Margin="0,0,0,9" />
+                        <CheckBox x:Name="GroupSheetsCheck" IsChecked="True" Content="每个全局变量表生成独立工作表" Margin="0,0,0,9" />
                         <CheckBox x:Name="ExpandedCheck" IsChecked="True" Content="导出结构体/数组展开变量" Margin="0,0,0,9" />
-                        <CheckBox x:Name="CollapseGroupsCheck" IsChecked="True" Content="Excel 中默认折叠大组" ToolTip="变量数不少于 20 行的分组默认折叠，可在 Excel 左侧点击 + 展开" />
+                        <CheckBox x:Name="CollapseGroupsCheck" IsChecked="True" Content="Excel 中默认折叠大组" ToolTip="不少于 20 行的全局变量表或顶层变量默认折叠，可在 Excel 左侧点击 + 展开" />
                     </StackPanel>
                 </Border>
 
@@ -82,7 +82,7 @@
                         <StackPanel><TextBlock Text="展开变量" Foreground="{StaticResource MutedBrush}" FontSize="12"/><TextBlock x:Name="ExpandedCountText" Text="0" FontSize="25" FontWeight="SemiBold" Margin="0,3,0,0"/></StackPanel>
                     </Border>
                     <Border Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Margin="0,0,0,8" Padding="15,11">
-                        <StackPanel><TextBlock Text="变量分组" Foreground="{StaticResource MutedBrush}" FontSize="12"/><TextBlock x:Name="GroupCountText" Text="0" FontSize="25" FontWeight="SemiBold" Margin="0,3,0,0"/></StackPanel>
+                        <StackPanel><TextBlock Text="全局变量表" Foreground="{StaticResource MutedBrush}" FontSize="12"/><TextBlock x:Name="GroupCountText" Text="0" FontSize="25" FontWeight="SemiBold" Margin="0,3,0,0"/></StackPanel>
                     </Border>
                 </UniformGrid>
 
@@ -98,7 +98,7 @@
 
                 <DataGrid x:Name="SymbolGrid" Grid.Row="2" EnableRowVirtualization="True" EnableColumnVirtualization="True">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="分组" Binding="{Binding Group}" Width="150" />
+                        <DataGridTextColumn Header="全局变量表" Binding="{Binding Group}" Width="150" />
                         <DataGridTextColumn Header="变量名称" Binding="{Binding Name}" Width="210" />
                         <DataGridTextColumn Header="IEC 类型" Binding="{Binding IecType}" Width="150" />
                         <DataGridTextColumn Header="映射地址" Binding="{Binding DirectAddress}" Width="125" />

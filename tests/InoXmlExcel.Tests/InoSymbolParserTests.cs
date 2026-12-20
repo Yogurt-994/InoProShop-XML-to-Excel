@@ -15,15 +15,18 @@ public sealed class InoSymbolParserTests
             var result = new InoSymbolParser().Parse(path);
 
             Assert.Equal("测试项目", result.Metadata.ProjectName);
-            Assert.Equal(2, result.Symbols.Count);
-            Assert.Equal(1, result.MappedSymbolCount);
+            Assert.Equal(3, result.Symbols.Count);
+            Assert.Equal(2, result.MappedSymbolCount);
             Assert.Equal("G01_配方", result.Symbols[0].Group);
             Assert.Equal("测试 注释", result.Symbols[0].Comment);
-            Assert.Equal(5, result.ExpandedVariables.Count);
+            Assert.Equal(8, result.ExpandedVariables.Count);
             Assert.Contains(result.ExpandedVariables, x =>
                 x.VariablePath.EndsWith("状态[2]", StringComparison.Ordinal) &&
                 x.RelativeByteOffset == 4 &&
                 x.BaseAddress == "%MB100");
+            Assert.Contains(result.ExpandedVariables, x =>
+                x.VariablePath.EndsWith("批次[2]", StringComparison.Ordinal) &&
+                x.BaseAddress == "%MB200");
         }
         finally
         {
@@ -56,23 +59,36 @@ public sealed class InoSymbolParserTests
             Assert.Contains("映射变量", workbook.Worksheets.Select(x => x.Name));
             Assert.Contains("展开变量", workbook.Worksheets.Select(x => x.Name));
             var symbols = workbook.Worksheet("全部符号");
-            Assert.Equal(4, symbols.LastRowUsed()!.RowNumber());
-            Assert.StartsWith("分组：G01_配方", symbols.Cell(2, 1).GetString());
+            Assert.Equal(12, symbols.LastRowUsed()!.RowNumber());
+            Assert.StartsWith("全局变量表：G01_配方", symbols.Cell(2, 1).GetString());
             Assert.Equal(1, symbols.Row(3).OutlineLevel);
             Assert.False(symbols.Row(3).IsHidden);
-            Assert.Equal("测试 注释", symbols.Cell(3, 13).GetString());
+            Assert.Equal("顶层变量", symbols.Cell(3, 3).GetString());
+            Assert.Equal("测试 注释", symbols.Cell(3, 16).GetString());
+            Assert.Equal(2, symbols.Row(4).OutlineLevel);
+            Assert.Equal("子变量", symbols.Cell(4, 3).GetString());
+            Assert.Equal("测试 注释", symbols.Cell(4, 16).GetString());
+            Assert.Contains(symbols.RowsUsed(), row => row.Cell(6).GetString().EndsWith("状态[2]", StringComparison.Ordinal));
+            Assert.Contains(symbols.RowsUsed(), row => row.Cell(6).GetString().EndsWith("批次[2]", StringComparison.Ordinal));
 
             var mapped = workbook.Worksheet("映射变量");
-            Assert.Equal(6, mapped.LastRowUsed()!.RowNumber());
-            Assert.StartsWith("分组：G01_配方", mapped.Cell(2, 1).GetString());
+            Assert.Equal(11, mapped.LastRowUsed()!.RowNumber());
+            Assert.StartsWith("全局变量表：G01_配方", mapped.Cell(2, 1).GetString());
             Assert.Equal(1, mapped.Row(3).OutlineLevel);
-            Assert.Equal("测试 注释", mapped.Cell(3, 13).GetString());
+            Assert.StartsWith("顶层变量：设备1", mapped.Cell(3, 1).GetString());
+            Assert.Equal(2, mapped.Row(4).OutlineLevel);
+            Assert.Equal("测试 注释", mapped.Cell(4, 13).GetString());
+            Assert.Contains(mapped.RowsUsed(), row => row.Cell(5).GetString().EndsWith("状态[2]", StringComparison.Ordinal));
+            Assert.Contains(mapped.RowsUsed(), row => row.Cell(5).GetString().EndsWith("批次[2]", StringComparison.Ordinal));
 
             var expanded = workbook.Worksheet("展开变量");
-            Assert.Equal(7, expanded.LastRowUsed()!.RowNumber());
-            Assert.StartsWith("分组：G01_配方", expanded.Cell(2, 1).GetString());
+            Assert.Equal(13, expanded.LastRowUsed()!.RowNumber());
+            Assert.StartsWith("全局变量表：G01_配方", expanded.Cell(2, 1).GetString());
             Assert.Equal(1, expanded.Row(3).OutlineLevel);
-            Assert.Equal("测试 注释", expanded.Cell(3, 14).GetString());
+            Assert.Equal(2, expanded.Row(4).OutlineLevel);
+            Assert.Equal("测试 注释", expanded.Cell(4, 14).GetString());
+            Assert.Contains(expanded.RowsUsed(), row => row.Cell(5).GetString().EndsWith("状态[2]", StringComparison.Ordinal));
+            Assert.Contains(expanded.RowsUsed(), row => row.Cell(5).GetString().EndsWith("批次[2]", StringComparison.Ordinal));
         }
         finally
         {
@@ -96,7 +112,12 @@ public sealed class InoSymbolParserTests
             for (var i = 1; i <= ExcelExportService.LargeGroupThreshold; i++)
             {
                 result.Symbols.Add(templateSymbol with { Sequence = i, Name = $"变量{i}", FullPath = $"Application.G01_配方.变量{i}" });
-                result.ExpandedVariables.Add(templateVariable with { Sequence = i, VariablePath = $"Application.G01_配方.变量{i}" });
+                result.ExpandedVariables.Add(templateVariable with
+                {
+                    Sequence = i,
+                    SourceSymbol = $"Application.G01_配方.变量{i}",
+                    VariablePath = $"Application.G01_配方.变量{i}"
+                });
             }
 
             new ExcelExportService().Export(result, xlsxPath, new ExportOptions(false, true, true));
@@ -105,10 +126,10 @@ public sealed class InoSymbolParserTests
             foreach (var sheetName in new[] { "全部符号", "映射变量", "展开变量" })
             {
                 var sheet = workbook.Worksheet(sheetName);
-                Assert.StartsWith("分组：G01_配方", sheet.Cell(2, 1).GetString());
+                Assert.StartsWith("全局变量表：G01_配方", sheet.Cell(2, 1).GetString());
                 Assert.Equal(1, sheet.Row(3).OutlineLevel);
                 Assert.True(sheet.Row(3).IsHidden);
-                Assert.True(sheet.Row(ExcelExportService.LargeGroupThreshold + 2).IsHidden);
+                Assert.True(sheet.Row(sheet.LastRowUsed()!.RowNumber()).IsHidden);
             }
         }
         finally
@@ -160,6 +181,7 @@ public sealed class InoSymbolParserTests
                   <Node name="G01_配方">
                     <Node name="设备1" type="T_设备" access="ReadWrite" directaddress="%MB100"><Comment>测试
                     注释</Comment></Node>
+                    <Node name="批次" type="T_ARRAY_BOOL" access="ReadWrite" directaddress="%MB200" />
                     <Node name="就绪" type="T_BOOL" access="ReadOnly" />
                   </Node>
                 </Node>

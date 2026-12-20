@@ -30,7 +30,7 @@ public sealed class ExcelExportService
         workbook.Properties.Comments = "由 InoProShop 符号配置 XML 自动生成";
 
         AddSummary(workbook, data);
-        AddSymbolSheet(workbook, "全部符号", data.Symbols, "AllSymbols", groupRows: true, options.CollapseLargeGroups);
+        AddAllSymbolsSheet(workbook, data, options.CollapseLargeGroups);
         AddGroupSummary(workbook, data.Symbols);
         AddMappedSheet(workbook, data, options.CollapseLargeGroups);
 
@@ -111,10 +111,10 @@ public sealed class ExcelExportService
         StyleSection(ws.Range("B16:H16"));
         var notes = new[]
         {
-            "全部符号：XML NodeList 中所有带 type 属性的实际变量，按 PLC 分组显示。",
-            "映射变量：集中列出 directaddress 及其展开成员，按分组显示并保留注释。",
-            "展开变量：将数组和结构体递归展开到叶子字段，并显示相对偏移与注释。",
-            "分组标题下的明细可通过 Excel 左侧 + / - 折叠或展开；大组可默认折叠。"
+            "全部符号：按“全局变量表 → 顶层变量 → 子变量”显示；数组和结构体可折叠展开。",
+            "映射变量：按“全局变量表 → 顶层变量 → 叶子变量”显示映射地址、偏移和注释。",
+            "展开变量：数组、结构体及结构体内数组均展开到单个索引项，并保留完整变量路径。",
+            "Excel 左侧大纲可折叠整个全局变量表，也可单独折叠某个顶层变量的叶子明细。"
         };
         for (var i = 0; i < notes.Length; i++)
             ws.Range(17 + i, 2, 17 + i, 8).Merge().Value = notes[i];
@@ -141,7 +141,7 @@ public sealed class ExcelExportService
         var rows = symbols.ToList();
         var ws = workbook.Worksheets.Add(sheetName);
         ws.TabColor = XLColor.FromHtml("#477A67");
-        var headers = new[] { "序号", "分组", "分类", "变量名称", "完整路径", "IEC 类型", "XML 类型名", "类型类别", "字节数", "访问权限", "映射地址", "有映射", "注释" };
+        var headers = new[] { "序号", "全局变量表", "分类", "变量名称", "完整路径", "IEC 类型", "XML 类型名", "类型类别", "字节数", "访问权限", "映射地址", "有映射", "注释" };
         WriteHeaders(ws, headers);
 
         if (groupRows)
@@ -164,6 +164,128 @@ public sealed class ExcelExportService
         }
 
         SetWidths(ws, [8, 23, 13, 27, 50, 24, 34, 14, 10, 13, 20, 10, 42]);
+    }
+
+    private static void AddAllSymbolsSheet(XLWorkbook workbook, ParseResult data, bool collapseLargeGroups)
+    {
+        var ws = workbook.Worksheets.Add("全部符号");
+        ws.TabColor = XLColor.FromHtml("#477A67");
+        var headers = new[]
+        {
+            "序号", "全局变量表", "行类型", "分类", "顶层变量", "变量路径", "IEC 类型", "XML 类型名",
+            "类型类别", "字节数", "访问权限", "原始映射地址", "相对字节偏移", "相对位偏移",
+            "计算地址/偏移表达式", "注释"
+        };
+        WriteHeaders(ws, headers);
+
+        var leavesBySource = data.ExpandedVariables
+            .GroupBy(x => x.SourceSymbol, StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.ToList(), StringComparer.Ordinal);
+        var row = 2;
+        foreach (var group in data.Symbols.GroupBy(x => x.Group))
+        {
+            var symbols = group.ToList();
+            var childCount = symbols.Sum(symbol =>
+                leavesBySource.TryGetValue(symbol.FullPath, out var leaves) && RequiresChildRows(symbol, leaves)
+                    ? leaves.Count
+                    : 0);
+            var groupHeaderRow = row++;
+            var groupHeader = ws.Range(groupHeaderRow, 1, groupHeaderRow, headers.Length);
+            groupHeader.Merge();
+            groupHeader.Value = $"全局变量表：{group.Key}，顶层变量：{symbols.Count:N0}，子变量：{childCount:N0}，映射：{symbols.Count(x => x.HasMapping):N0}";
+            StyleGroupHeader(groupHeader);
+            ws.Row(groupHeaderRow).Height = 24;
+
+            var groupContentStart = row;
+            var childRanges = new List<(int Start, int End, bool Collapse)>();
+            foreach (var symbol in symbols)
+            {
+                WriteAllSymbolRow(ws, row, symbol);
+                StyleTopLevelSymbolRow(ws.Range(row, 1, row, headers.Length));
+                row++;
+
+                if (!leavesBySource.TryGetValue(symbol.FullPath, out var leaves) || !RequiresChildRows(symbol, leaves))
+                    continue;
+
+                var childStart = row;
+                for (var index = 0; index < leaves.Count; index++)
+                    WriteAllSymbolChildRow(ws, row++, symbol, leaves[index], index + 1);
+                var childEnd = row - 1;
+                childRanges.Add((childStart, childEnd, collapseLargeGroups && leaves.Count >= LargeGroupThreshold));
+                StyleDetailRange(ws.Range(childStart, 1, childEnd, headers.Length));
+            }
+
+            var groupContentEnd = row - 1;
+            if (groupContentEnd >= groupContentStart)
+            {
+                var groupRows = ws.Rows(groupContentStart, groupContentEnd);
+                groupRows.Group(1);
+                if (collapseLargeGroups && groupContentEnd - groupContentStart + 1 >= LargeGroupThreshold)
+                    groupRows.Hide();
+            }
+
+            foreach (var child in childRanges)
+            {
+                var childRows = ws.Rows(child.Start, child.End);
+                childRows.Group(2);
+                if (child.Collapse)
+                    childRows.Hide();
+            }
+        }
+
+        FinishGroupedSheet(ws, headers.Length, row - 1);
+        SetWidths(ws, [8, 23, 12, 13, 28, 62, 26, 34, 14, 10, 13, 20, 16, 14, 28, 40]);
+    }
+
+    private static bool RequiresChildRows(PlcSymbol symbol, IReadOnlyList<ExpandedVariable> leaves) =>
+        leaves.Count != 1 || !string.Equals(leaves[0].VariablePath, symbol.FullPath, StringComparison.Ordinal);
+
+    private static void WriteAllSymbolRow(IXLWorksheet ws, int row, PlcSymbol item)
+    {
+        ws.Cell(row, 1).Value = item.Sequence;
+        ws.Cell(row, 2).Value = item.Group;
+        ws.Cell(row, 3).Value = "顶层变量";
+        ws.Cell(row, 4).Value = item.Category;
+        ws.Cell(row, 5).Value = item.Name;
+        ws.Cell(row, 6).Value = item.FullPath;
+        ws.Cell(row, 7).Value = item.IecType;
+        ws.Cell(row, 8).Value = item.TypeName;
+        ws.Cell(row, 9).Value = item.TypeClass;
+        ws.Cell(row, 10).Value = item.Size;
+        ws.Cell(row, 11).Value = item.Access;
+        ws.Cell(row, 12).Value = item.DirectAddress;
+        ws.Cell(row, 13).Value = 0;
+        ws.Cell(row, 14).Value = 0;
+        ws.Cell(row, 15).Value = item.DirectAddress;
+        ws.Cell(row, 16).Value = item.Comment;
+        if (item.HasMapping)
+            ws.Range(row, 12, row, 15).Style.Fill.BackgroundColor = LightGreen;
+    }
+
+    private static void WriteAllSymbolChildRow(
+        IXLWorksheet ws,
+        int row,
+        PlcSymbol symbol,
+        ExpandedVariable item,
+        int childSequence)
+    {
+        ws.Cell(row, 1).Value = $"{symbol.Sequence}.{childSequence}";
+        ws.Cell(row, 2).Value = item.Group;
+        ws.Cell(row, 3).Value = "子变量";
+        ws.Cell(row, 4).Value = item.Category;
+        ws.Cell(row, 5).Value = symbol.Name;
+        ws.Cell(row, 6).Value = item.VariablePath;
+        ws.Cell(row, 7).Value = item.IecType;
+        ws.Cell(row, 9).Value = item.TypeClass;
+        ws.Cell(row, 10).Value = item.Size;
+        ws.Cell(row, 11).Value = item.Access;
+        ws.Cell(row, 12).Value = item.BaseAddress;
+        ws.Cell(row, 13).Value = item.RelativeByteOffset;
+        ws.Cell(row, 14).Value = item.RelativeBitOffset;
+        ws.Cell(row, 15).Value = item.CalculatedAddress;
+        ws.Cell(row, 16).Value = item.Comment;
+        if (!string.IsNullOrWhiteSpace(item.BaseAddress))
+            ws.Range(row, 12, row, 15).Style.Fill.BackgroundColor = WarningColor;
     }
 
     private static void WriteSymbolRow(IXLWorksheet ws, int row, PlcSymbol item)
@@ -201,7 +323,7 @@ public sealed class ExcelExportService
             .OrderBy(x => x.Group, StringComparer.CurrentCulture)
             .ToList();
         var ws = workbook.Worksheets.Add("分组汇总");
-        var headers = new[] { "序号", "分组", "变量数", "映射变量数", "输入变量数", "输出变量数", "涉及 IEC 类型" };
+        var headers = new[] { "序号", "全局变量表", "变量数", "映射变量数", "输入变量数", "输出变量数", "涉及 IEC 类型" };
         WriteHeaders(ws, headers);
         for (var i = 0; i < grouped.Count; i++)
         {
@@ -223,12 +345,12 @@ public sealed class ExcelExportService
         var rows = data.ExpandedVariables.Where(x => !string.IsNullOrWhiteSpace(x.BaseAddress)).ToList();
         var ws = workbook.Worksheets.Add("映射变量");
         ws.TabColor = XLColor.FromHtml("#D79B2B");
-        var headers = new[] { "序号", "分组", "分类", "源符号", "展开变量路径", "IEC 类型", "字节数", "原始映射地址", "相对字节偏移", "相对位偏移", "计算地址/偏移表达式", "访问权限", "注释" };
+        var headers = new[] { "序号", "全局变量表", "分类", "顶层变量", "展开变量路径", "IEC 类型", "字节数", "原始映射地址", "相对字节偏移", "相对位偏移", "计算地址/偏移表达式", "访问权限", "注释" };
         WriteHeaders(ws, headers);
         var sequence = 1;
-        var lastRow = WriteGroupedRows(
+        var lastRow = WriteVariableHierarchyRows(
             ws,
-            rows.GroupBy(x => x.Group),
+            rows,
             headers.Length,
             (sheet, row, item) =>
             {
@@ -247,7 +369,7 @@ public sealed class ExcelExportService
                 sheet.Cell(row, 13).Value = item.Comment;
                 sheet.Range(row, 8, row, 11).Style.Fill.BackgroundColor = WarningColor;
             },
-            items => $"映射变量：{items.Count:N0}",
+            items => $"叶子变量：{items.Count:N0}，顶层变量：{items.Select(x => x.SourceSymbol).Distinct(StringComparer.Ordinal).Count():N0}",
             collapseLargeGroups);
         FinishGroupedSheet(ws, headers.Length, lastRow);
         SetWidths(ws, [8, 24, 13, 46, 56, 24, 10, 20, 16, 14, 28, 13, 40]);
@@ -256,11 +378,11 @@ public sealed class ExcelExportService
     private static void AddExpandedSheet(XLWorkbook workbook, IReadOnlyList<ExpandedVariable> rows, bool collapseLargeGroups)
     {
         var ws = workbook.Worksheets.Add("展开变量");
-        var headers = new[] { "序号", "分组", "分类", "源符号", "展开变量路径", "IEC 类型", "类型类别", "字节数", "访问权限", "原始映射地址", "相对字节偏移", "相对位偏移", "计算地址/偏移表达式", "注释" };
+        var headers = new[] { "序号", "全局变量表", "分类", "顶层变量", "展开变量路径", "IEC 类型", "类型类别", "字节数", "访问权限", "原始映射地址", "相对字节偏移", "相对位偏移", "计算地址/偏移表达式", "注释" };
         WriteHeaders(ws, headers);
-        var lastRow = WriteGroupedRows(
+        var lastRow = WriteVariableHierarchyRows(
             ws,
-            rows.GroupBy(x => x.Group),
+            rows,
             headers.Length,
             (sheet, row, item) =>
             {
@@ -279,7 +401,7 @@ public sealed class ExcelExportService
                 sheet.Cell(row, 13).Value = item.CalculatedAddress;
                 sheet.Cell(row, 14).Value = item.Comment;
             },
-            items => $"展开变量：{items.Count:N0}，带映射：{items.Count(x => !string.IsNullOrWhiteSpace(x.BaseAddress)):N0}",
+            items => $"叶子变量：{items.Count:N0}，顶层变量：{items.Select(x => x.SourceSymbol).Distinct(StringComparer.Ordinal).Count():N0}，带映射：{items.Count(x => !string.IsNullOrWhiteSpace(x.BaseAddress)):N0}",
             collapseLargeGroups);
         FinishGroupedSheet(ws, headers.Length, lastRow);
         SetWidths(ws, [8, 23, 13, 48, 60, 24, 14, 10, 13, 20, 16, 14, 28, 40]);
@@ -300,7 +422,7 @@ public sealed class ExcelExportService
             var groupHeaderRow = row++;
             var header = ws.Range(groupHeaderRow, 1, groupHeaderRow, columnCount);
             header.Merge();
-            header.Value = $"分组：{group.Key}，{groupSummary(items)}";
+            header.Value = $"全局变量表：{group.Key}，{groupSummary(items)}";
             StyleGroupHeader(header);
             ws.Row(groupHeaderRow).Height = 24;
 
@@ -323,6 +445,86 @@ public sealed class ExcelExportService
             }
         }
         return row - 1;
+    }
+
+    private static int WriteVariableHierarchyRows(
+        IXLWorksheet ws,
+        IEnumerable<ExpandedVariable> source,
+        int columnCount,
+        Action<IXLWorksheet, int, ExpandedVariable> writeDetailRow,
+        Func<IReadOnlyList<ExpandedVariable>, string> groupSummary,
+        bool collapseLargeGroups)
+    {
+        var row = 2;
+        foreach (var group in source.GroupBy(x => x.Group))
+        {
+            var items = group.ToList();
+            var groupHeaderRow = row++;
+            var groupHeader = ws.Range(groupHeaderRow, 1, groupHeaderRow, columnCount);
+            groupHeader.Merge();
+            groupHeader.Value = $"全局变量表：{group.Key}，{groupSummary(items)}";
+            StyleGroupHeader(groupHeader);
+            ws.Row(groupHeaderRow).Height = 24;
+
+            var groupContentStart = row;
+            var detailRanges = new List<(int Start, int End, bool Collapse)>();
+            foreach (var variable in items.GroupBy(x => x.SourceSymbol))
+            {
+                var leaves = variable.ToList();
+                var variableHeaderRow = row++;
+                var variableHeader = ws.Range(variableHeaderRow, 1, variableHeaderRow, columnCount);
+                variableHeader.Merge();
+                variableHeader.Value = $"顶层变量：{GetVariableName(variable.Key)}，叶子变量：{leaves.Count:N0}，完整路径：{variable.Key}";
+                StyleVariableHeader(variableHeader);
+
+                var detailStart = row;
+                foreach (var item in leaves)
+                    writeDetailRow(ws, row++, item);
+                var detailEnd = row - 1;
+
+                if (detailEnd >= detailStart)
+                {
+                    detailRanges.Add((
+                        detailStart,
+                        detailEnd,
+                        collapseLargeGroups && leaves.Count >= LargeGroupThreshold));
+                    StyleDetailRange(ws.Range(detailStart, 1, detailEnd, columnCount));
+                }
+            }
+
+            var groupContentEnd = row - 1;
+            if (groupContentEnd >= groupContentStart)
+            {
+                var groupRows = ws.Rows(groupContentStart, groupContentEnd);
+                groupRows.Group(1);
+                if (collapseLargeGroups && items.Count >= LargeGroupThreshold)
+                    groupRows.Hide();
+            }
+
+            foreach (var detail in detailRanges)
+            {
+                var detailRows = ws.Rows(detail.Start, detail.End);
+                detailRows.Group(2);
+                if (detail.Collapse)
+                    detailRows.Hide();
+            }
+        }
+        return row - 1;
+    }
+
+    private static string GetVariableName(string sourceSymbol)
+    {
+        var separator = sourceSymbol.LastIndexOf('.');
+        return separator >= 0 && separator < sourceSymbol.Length - 1
+            ? sourceSymbol[(separator + 1)..]
+            : sourceSymbol;
+    }
+
+    private static void StyleDetailRange(IXLRange range)
+    {
+        range.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+        range.Style.Border.BottomBorder = XLBorderStyleValues.Hair;
+        range.Style.Border.BottomBorderColor = XLColor.FromHtml("#E1E6E2");
     }
 
     private static void FinishGroupedSheet(IXLWorksheet ws, int columnCount, int lastRow)
@@ -459,6 +661,25 @@ public sealed class ExcelExportService
         range.Style.Border.TopBorderColor = XLColor.FromHtml("#AFC2B7");
         range.Style.Border.BottomBorder = XLBorderStyleValues.Thin;
         range.Style.Border.BottomBorderColor = XLColor.FromHtml("#AFC2B7");
+    }
+
+    private static void StyleVariableHeader(IXLRange range)
+    {
+        range.Style.Fill.BackgroundColor = XLColor.FromHtml("#F2F4F2");
+        range.Style.Font.SetBold().Font.SetFontColor(XLColor.FromHtml("#304138"));
+        range.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
+        range.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+        range.Style.Border.BottomBorder = XLBorderStyleValues.Thin;
+        range.Style.Border.BottomBorderColor = XLColor.FromHtml("#D3DAD6");
+    }
+
+    private static void StyleTopLevelSymbolRow(IXLRange range)
+    {
+        range.Style.Fill.BackgroundColor = XLColor.FromHtml("#F2F4F2");
+        range.Style.Font.SetBold().Font.SetFontColor(XLColor.FromHtml("#304138"));
+        range.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+        range.Style.Border.BottomBorder = XLBorderStyleValues.Thin;
+        range.Style.Border.BottomBorderColor = XLColor.FromHtml("#D3DAD6");
     }
 
     private static string UniqueSheetName(string requested, ISet<string> used)

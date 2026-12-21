@@ -6,12 +6,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>InoXmlExcel</AssemblyName>
+    <ApplicationIcon>Assets\InoXmlExcel.ico</ApplicationIcon>
     <RootNamespace>InoXmlExcel</RootNamespace>
     <Version>1.3.1</Version>
     <Authors>PLC Symbol Excel</Authors>
     <Description>InoProShop symbol configuration XML to Excel converter.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="Assets\InoXmlExcel.ico" />
+    <Resource Include="Assets\InoXmlExcel.png" />
     <PackageReference Include="ClosedXML" Version="0.105.0" />
     <PackageReference Include="DocumentFormat.OpenXml" Version="3.1.1" />
     <PackageReference Include="ExcelDataReader" Version="3.9.0" />

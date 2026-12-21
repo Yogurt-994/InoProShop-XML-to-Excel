@@ -1,6 +1,10 @@
-# PLC XML 转 Excel v1.3.1
+# <img src="src/InoXmlExcel/Assets/InoXmlExcel.png" width="40" height="40" alt=""> PLC XML 转 Excel v1.3.1
 
-将 InoProShop / CODESYS 导出的 Symbolconfiguration XML 转为可筛选、可折叠的 Excel 对接表。从 [Releases](https://github.com/Yogurt-994/InoProShop-XML-to-Excel/releases/latest) 下载 Windows x64 压缩包，解压后双击 `InoXmlExcel.exe`，选择或拖入 XML，可同时拖入一份 InoProShop 全局变量注释表（.xls 或 .xlsx），再点击“导出 Excel”。
+将 InoProShop / CODESYS 导出的 Symbolconfiguration XML 转为可筛选、可折叠的 Excel 对接表。
+
+从 [Releases](https://github.com/Yogurt-994/InoProShop-XML-to-Excel/releases/latest) 下载 Windows x64 单文件版（`.exe`），双击即可运行，无需另装 .NET。若下载的是原版 ZIP，请完整解压后运行 `InoXmlExcel.exe`。
+
+选择或拖入 XML，可同时拖入一份 InoProShop 全局变量注释表（.xls 或 .xlsx），再点击“导出 Excel”。
 
 ## 导入变量注释
 
@@ -38,4 +42,10 @@ dotnet run --project .\src\InoXmlExcel\InoXmlExcel.csproj -- --convert "input.xm
 ```powershell
 dotnet build .\PlcSymbolExcel.slnx
 dotnet test .\PlcSymbolExcel.slnx
+```
+
+生成带图标的 Windows x64 单文件版：
+
+```powershell
+dotnet publish .\src\InoXmlExcel\InoXmlExcel.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o .\outputs\single
 ```

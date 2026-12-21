@@ -7,11 +7,13 @@
     <Nullable>enable</Nullable>
     <AssemblyName>InoXmlExcel</AssemblyName>
     <RootNamespace>InoXmlExcel</RootNamespace>
-    <Version>1.2.1</Version>
+    <Version>1.3.1</Version>
     <Authors>PLC Symbol Excel</Authors>
     <Description>InoProShop symbol configuration XML to Excel converter.</Description>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ClosedXML" Version="0.105.0" />
+    <PackageReference Include="DocumentFormat.OpenXml" Version="3.1.1" />
+    <PackageReference Include="ExcelDataReader" Version="3.9.0" />
   </ItemGroup>
 </Project>

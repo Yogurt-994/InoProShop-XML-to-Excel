@@ -23,6 +23,14 @@ public sealed class ExcelExportService
         if (!string.IsNullOrWhiteSpace(directory))
             Directory.CreateDirectory(directory);
 
+        if (!options.LegacyFormat)
+        {
+            InterfaceWorkbook.Save(data, fullPath, options);
+            return;
+        }
+        if (data.LeafCount > 250_000)
+            throw new InvalidOperationException("旧版分析报表最多支持 25 万个展开变量，请取消勾选旧版格式后导出完整对接表。");
+
         using var workbook = new XLWorkbook();
         workbook.Properties.Title = $"{data.Metadata.ProjectName} PLC 符号表";
         workbook.Properties.Subject = "InoProShop Symbolconfiguration XML 转换结果";
@@ -174,7 +182,7 @@ public sealed class ExcelExportService
         {
             "序号", "全局变量表", "行类型", "分类", "顶层变量", "变量路径", "IEC 类型", "XML 类型名",
             "类型类别", "字节数", "访问权限", "原始映射地址", "相对字节偏移", "相对位偏移",
-            "计算地址/偏移表达式", "注释"
+            "最终地址", "注释"
         };
         WriteHeaders(ws, headers);
 
@@ -345,7 +353,7 @@ public sealed class ExcelExportService
         var rows = data.ExpandedVariables.Where(x => !string.IsNullOrWhiteSpace(x.BaseAddress)).ToList();
         var ws = workbook.Worksheets.Add("映射变量");
         ws.TabColor = XLColor.FromHtml("#D79B2B");
-        var headers = new[] { "序号", "全局变量表", "分类", "顶层变量", "展开变量路径", "IEC 类型", "字节数", "原始映射地址", "相对字节偏移", "相对位偏移", "计算地址/偏移表达式", "访问权限", "注释" };
+        var headers = new[] { "序号", "全局变量表", "分类", "顶层变量", "展开变量路径", "IEC 类型", "字节数", "原始映射地址", "相对字节偏移", "相对位偏移", "最终地址", "访问权限", "注释" };
         WriteHeaders(ws, headers);
         var sequence = 1;
         var lastRow = WriteVariableHierarchyRows(
@@ -378,7 +386,7 @@ public sealed class ExcelExportService
     private static void AddExpandedSheet(XLWorkbook workbook, IReadOnlyList<ExpandedVariable> rows, bool collapseLargeGroups)
     {
         var ws = workbook.Worksheets.Add("展开变量");
-        var headers = new[] { "序号", "全局变量表", "分类", "顶层变量", "展开变量路径", "IEC 类型", "类型类别", "字节数", "访问权限", "原始映射地址", "相对字节偏移", "相对位偏移", "计算地址/偏移表达式", "注释" };
+        var headers = new[] { "序号", "全局变量表", "分类", "顶层变量", "展开变量路径", "IEC 类型", "类型类别", "字节数", "访问权限", "原始映射地址", "相对字节偏移", "相对位偏移", "最终地址", "注释" };
         WriteHeaders(ws, headers);
         var lastRow = WriteVariableHierarchyRows(
             ws,
@@ -563,7 +571,7 @@ public sealed class ExcelExportService
     {
         var rows = members.ToList();
         var ws = workbook.Worksheets.Add("结构体成员");
-        var headers = new[] { "序号", "所属类型", "成员名称", "成员类型", "变量类别", "字节偏移", "位偏移" };
+        var headers = new[] { "序号", "所属类型", "成员名称", "成员类型", "变量类别", "字节偏移", "位偏移", "注释" };
         WriteHeaders(ws, headers);
         for (var i = 0; i < rows.Count; i++)
         {
@@ -575,9 +583,10 @@ public sealed class ExcelExportService
             ws.Cell(row, 5).Value = rows[i].VariableType;
             ws.Cell(row, 6).Value = rows[i].ByteOffset;
             ws.Cell(row, 7).Value = rows[i].BitOffset;
+            ws.Cell(row, 8).Value = rows[i].Comment;
         }
         FinishTable(ws, headers.Length, rows.Count, "StructMembers");
-        SetWidths(ws, [8, 42, 38, 40, 16, 14, 12]);
+        SetWidths(ws, [8, 42, 38, 40, 16, 14, 12, 42]);
     }
 
     private static void AddGroupSheets(XLWorkbook workbook, IEnumerable<PlcSymbol> symbols)
@@ -682,7 +691,7 @@ public sealed class ExcelExportService
         range.Style.Border.BottomBorderColor = XLColor.FromHtml("#D3DAD6");
     }
 
-    private static string UniqueSheetName(string requested, ISet<string> used)
+    internal static string UniqueSheetName(string requested, ISet<string> used)
     {
         var invalid = new HashSet<char>(['[', ']', ':', '*', '?', '/', '\\']);
         var clean = new string(requested.Where(c => !invalid.Contains(c)).ToArray()).Trim().Trim('\'');

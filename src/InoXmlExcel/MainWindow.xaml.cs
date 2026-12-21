@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     private readonly ExcelExportService _exporter = new();
     private ParseResult? _result;
     private string? _sourcePath;
+    private string? _commentsPath;
     private readonly ObservableCollection<PlcSymbol> _visibleSymbols = [];
 
     public MainWindow()
@@ -38,13 +39,46 @@ public partial class MainWindow : Window
             _ = LoadXmlAsync(dialog.FileName);
     }
 
-    private async Task LoadXmlAsync(string path)
+    private void ChooseComments_Click(object sender, RoutedEventArgs e)
     {
-        SetBusy(true, "正在解析 XML、类型定义和变量映射...");
+        if (_sourcePath is null) return;
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择 InoProShop 全局变量注释表",
+            InitialDirectory = Path.GetDirectoryName(_sourcePath),
+            Filter = "Excel 注释表 (*.xls;*.xlsx)|*.xls;*.xlsx"
+        };
+        if (dialog.ShowDialog(this) == true)
+            _ = LoadXmlAsync(_sourcePath, dialog.FileName);
+    }
+
+    private void ClearComments_Click(object sender, RoutedEventArgs e)
+    {
+        if (_sourcePath is not null) _ = LoadXmlAsync(_sourcePath);
+    }
+
+    private async Task LoadXmlAsync(string path, string? commentsPath = null)
+    {
+        SetBusy(true, commentsPath is null ? "正在解析 XML、类型定义和变量映射..." : "正在按变量路径和数组下标匹配注释...");
         try
         {
-            var parsed = await Task.Run(() => _parser.Parse(path));
-            _result = parsed;
+            var parsed = await Task.Run(() => _parser.Parse(path, commentsPath));
+            _result = null;
+            _commentsPath = commentsPath;
+            var loaded = commentsPath is not null ? Visibility.Visible : Visibility.Collapsed;
+            CommentsFileText.Visibility = ClearCommentsButton.Visibility = MatchPanel.Visibility = loaded;
+            CommentsFileText.Text = Path.GetFileName(commentsPath);
+            CommentsFileText.ToolTip = commentsPath;
+            CommentsButton.Content = commentsPath is null ? "导入注释表（可选）" : "更换注释表";
+            MatchSummary.Text = parsed.CommentSummary;
+            MatchedOnlyCheck.IsEnabled = parsed.MatchedComments.Count > 0;
+            MatchedOnlyCheck.IsChecked = MatchedOnlyCheck.IsEnabled;
+            SearchBox.Clear();
+            MappedOnlyCheck.IsChecked = false;
+            CommentNotice.Text = parsed.CommentWarning;
+            if (!parsed.HasComments)
+                CommentNotice.Text += commentsPath is null ? "源文件缺少变量注释，可导入注释表，否则注释列留空。" : "XML 也没有变量注释，注释列将留空。";
+            CommentNotice.Visibility = CommentNotice.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             _sourcePath = path;
             FileNameText.Text = Path.GetFileName(path);
             FileNameText.ToolTip = path;
@@ -52,7 +86,7 @@ public partial class MainWindow : Window
             ProjectMetaText.Text = $"{parsed.Metadata.DeviceName} / {parsed.Metadata.ApplicationName}\n{parsed.Metadata.Profile}";
             SymbolCountText.Text = parsed.Symbols.Count.ToString("N0");
             MappedCountText.Text = parsed.MappedSymbolCount.ToString("N0");
-            ExpandedCountText.Text = parsed.ExpandedVariables.Count.ToString("N0");
+            ExpandedCountText.Text = parsed.LeafCount.ToString("N0");
             GroupCountText.Text = parsed.GroupCount.ToString("N0");
 
             GroupFilter.Items.Clear();
@@ -60,18 +94,16 @@ public partial class MainWindow : Window
             foreach (var group in parsed.Symbols.Select(x => x.Group).Distinct().OrderBy(x => x, StringComparer.CurrentCulture))
                 GroupFilter.Items.Add(group);
             GroupFilter.SelectedIndex = 0;
+            _result = parsed;
             ApplyFilter();
-            ExportButton.IsEnabled = true;
             var warningText = parsed.Warnings.Count == 0 ? string.Empty : $"，{parsed.Warnings.Count} 条解析提示";
-            StatusText.Text = $"解析完成：{parsed.Symbols.Count:N0} 个符号，{parsed.ExpandedVariables.Count:N0} 个展开变量{warningText}";
+            if (!parsed.HasComments) warningText += "，源文件缺少变量注释";
+            StatusText.Text = $"解析完成：{parsed.Symbols.Count:N0} 个符号，{parsed.LeafCount:N0} 个展开变量{warningText}";
         }
         catch (Exception ex)
         {
-            _result = null;
-            _sourcePath = null;
-            ExportButton.IsEnabled = false;
-            StatusText.Text = "解析失败";
-            MessageBox.Show(this, ex.Message, "无法解析 XML", MessageBoxButton.OK, MessageBoxImage.Error);
+            StatusText.Text = _result is null ? "导入失败" : "导入失败，仍显示上次成功导入的数据";
+            MessageBox.Show(this, ex.Message, StatusText.Text, MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -84,7 +116,7 @@ public partial class MainWindow : Window
         if (_result is null || _sourcePath is null)
             return;
 
-        var defaultName = Path.GetFileNameWithoutExtension(_sourcePath) + "_符号变量.xlsx";
+        var defaultName = Path.GetFileNameWithoutExtension(_sourcePath) + (LegacyCheck.IsChecked == true ? "_符号变量.xlsx" : "_上位机对接.xlsx");
         var dialog = new SaveFileDialog
         {
             Title = "导出 Excel 文件",
@@ -97,17 +129,23 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog(this) != true)
             return;
 
+        if (string.Equals(dialog.FileName, _commentsPath, StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(this, "请另选文件名，以免覆盖注释表。", "导出 Excel");
+            return;
+        }
         SetBusy(true, "正在生成 Excel 工作簿...");
-        ExportButton.IsEnabled = false;
         try
         {
             var options = new ExportOptions(
                 GroupSheetsCheck.IsChecked == true,
                 ExpandedCheck.IsChecked == true,
-                CollapseGroupsCheck.IsChecked == true);
+                CollapseGroupsCheck.IsChecked == true,
+                LegacyCheck.IsChecked == true);
             await Task.Run(() => _exporter.Export(_result, dialog.FileName, options));
             StatusText.Text = $"导出完成：{dialog.FileName}";
-            var result = MessageBox.Show(this, "Excel 文件已生成。是否打开所在文件夹？", "导出完成", MessageBoxButton.YesNo, MessageBoxImage.Information);
+            var notice = _result.Warnings.Count == 0 ? "" : string.Join("\n", _result.Warnings.Take(3)) + "\n";
+            var result = MessageBox.Show(this, notice + "Excel 文件已生成。是否打开所在文件夹？", "导出完成", MessageBoxButton.YesNo, MessageBoxImage.Information);
             if (result == MessageBoxResult.Yes)
                 Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{dialog.FileName}\"") { UseShellExecute = true });
         }
@@ -124,7 +162,6 @@ public partial class MainWindow : Window
         finally
         {
             SetBusy(false);
-            ExportButton.IsEnabled = _result is not null;
         }
     }
 
@@ -137,7 +174,7 @@ public partial class MainWindow : Window
         var search = SearchBox.Text.Trim();
         var group = GroupFilter.SelectedItem as string;
         var mappedOnly = MappedOnlyCheck.IsChecked == true;
-        var query = _result.Symbols.AsEnumerable();
+        var query = (MatchedOnlyCheck.IsChecked == true ? _result.MatchedComments : _result.Symbols).AsEnumerable();
 
         if (!string.IsNullOrWhiteSpace(group) && group != "全部变量表")
             query = query.Where(x => x.Group == group);
@@ -160,27 +197,38 @@ public partial class MainWindow : Window
 
     private void Window_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = HasSingleXml(e.Data) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Effects = TryGetFiles(e.Data, out _, out _) ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void Window_Drop(object sender, DragEventArgs e)
     {
-        if (!HasSingleXml(e.Data))
-            return;
-        var files = (string[])e.Data.GetData(DataFormats.FileDrop)!;
-        _ = LoadXmlAsync(files[0]);
+        if (TryGetFiles(e.Data, out var xml, out var comments))
+            _ = LoadXmlAsync(xml, comments);
     }
 
-    private static bool HasSingleXml(IDataObject data)
+    private bool TryGetFiles(IDataObject data, out string xml, out string? comments)
     {
-        if (!data.GetDataPresent(DataFormats.FileDrop)) return false;
-        var files = data.GetData(DataFormats.FileDrop) as string[];
-        return files is { Length: 1 } && string.Equals(Path.GetExtension(files[0]), ".xml", StringComparison.OrdinalIgnoreCase);
+        xml = "";
+        comments = null;
+        if (data.GetData(DataFormats.FileDrop) is not string[] { Length: 1 or 2 } files) return false;
+        foreach (var file in files)
+        {
+            switch (Path.GetExtension(file).ToLowerInvariant())
+            {
+                case ".xml" when xml.Length == 0: xml = file; break;
+                case ".xls" or ".xlsx" when comments is null: comments = file; break;
+                default: return false;
+            }
+        }
+        if (xml.Length == 0) xml = _sourcePath ?? "";
+        return xml.Length > 0;
     }
 
     private void SetBusy(bool busy, string? message = null)
     {
+        AllowDrop = XmlButton.IsEnabled = !busy;
+        CommentsButton.IsEnabled = ClearCommentsButton.IsEnabled = ExportButton.IsEnabled = !busy && _result is not null;
         BusyProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         if (message is not null) StatusText.Text = message;
         Mouse.OverrideCursor = busy ? Cursors.Wait : null;

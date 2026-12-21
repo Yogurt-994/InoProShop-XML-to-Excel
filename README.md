@@ -1,22 +1,24 @@
-# PLC XML 转 Excel
+# PLC XML 转 Excel v1.3.1
 
-面向汇川中型 PLC（含 AC702）与 InoProShop 符号配置导出文件的 Windows 桌面转换工具。
+将 InoProShop / CODESYS 导出的 Symbolconfiguration XML 转为可筛选、可折叠的 Excel 对接表。从 [Releases](https://github.com/Yogurt-994/InoProShop-XML-to-Excel/releases/latest) 下载 Windows x64 压缩包，解压后双击 `InoXmlExcel.exe`，选择或拖入 XML，可同时拖入一份 InoProShop 全局变量注释表（.xls 或 .xlsx），再点击“导出 Excel”。
 
-版本更新内容参见 [CHANGELOG.md](CHANGELOG.md)。
+## 导入变量注释
 
-## 功能
+也可以在打开 XML 后点击“导入注释表（可选）”。使用导出表的“名称”和“注释”列，无需调整列顺序。匹配成功后自动预览有匹配的变量，可搜索注释，取消“仅预览匹配注释”可查看顶层符号。预览筛选不影响导出范围。
 
-- 读取 InoProShop/CODESYS `Symbolconfiguration` XML。
-- 显示项目、设备、应用、全局变量表与映射地址统计。
-- 搜索变量，并按全局变量表或“仅映射变量”筛选。
-- 将结构体、数组递归展开到叶子变量，保留字节/位偏移。
-- “全部符号”按“全局变量表 → 顶层变量 → 子变量”生成两级大纲，数组和结构体可在顶层变量下折叠展开。
-- “映射变量”“展开变量”按“全局变量表 → 顶层变量 → 叶子变量”生成两级大纲。
-- 普通数组、结构体、结构体成员数组和多维数组均递归展开到单个索引项。
-- 可折叠整个全局变量表，也可单独折叠某个顶层变量；20 行及以上的大组或变量可默认折叠。
-- XML 变量注释在三个变量工作表中均保留为独立列。
-- 导出 `.xlsx`，包含摘要、全部符号、分组汇总、映射变量、展开变量、类型定义和结构体成员。
-- 可为每个全局变量表生成独立工作表。
+优先采用带全局变量表名的路径，也可使用唯一的相对路径。比如 `设备1.状态[0]` 可对应 `Application.GVL_Main.设备1.状态[0]`。同一相对路径出现在多个变量表中时，请加上变量表名。相同路径的冲突注释跳过并提示。
+
+## 上位机对接
+
+默认工作表依次为变量名、数据类型、类型归属、注释、完整路径、地址。首行冻结并提供筛选，深蓝色行标出全局变量表，浅蓝色行标出顶层变量。可展开结构体、数组、功能块和联合体，枚举按单个变量显示。
+
+- 路径省略开头的 `Application.`。数组保留上下界和实际下标，多维数组的最后一维先变化。
+- D 列优先采用注释表中匹配的非空注释，其余保留 XML 中的变量、类型、成员或指定下标注释。没有注释时保留空白，并在界面提示。
+- 地址按成员偏移和数组实际步长累加。B、W、D、L 的地址单位分别按 1、2、4、8 字节换算。X 位地址按每字节 8 位进位，无法整除地址单位时改用字节地址。未映射变量留空。
+- 顶层变量包含至少 20 行子项时默认折叠，可取消。Excel 大纲最多显示 7 级分组，深层路径完整保留。
+- 超过单工作表容量时自动续表。可选择为每组附加独立表，或切换到旧版分析格式（最多 25 万个叶子变量）。
+
+详细操作见 [使用说明](docs/使用说明.txt)，版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 开发运行
 
@@ -28,6 +30,7 @@ dotnet run --project .\src\InoXmlExcel\InoXmlExcel.csproj
 
 ```powershell
 dotnet run --project .\src\InoXmlExcel\InoXmlExcel.csproj -- --convert "input.xml" "output.xlsx"
+dotnet run --project .\src\InoXmlExcel\InoXmlExcel.csproj -- --convert "input.xml" "output.xlsx" --comments "comments.xls"
 ```
 
 构建和测试：

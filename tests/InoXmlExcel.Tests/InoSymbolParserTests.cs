@@ -36,9 +36,18 @@ public sealed class InoSymbolParserTests
 
     [Theory]
     [InlineData("%MX100.2", 1, 3, "%MX101.5")]
-    [InlineData("%MB100", 4, 0, "%MB100 + 4 byte")]
+    [InlineData("%MB100", 4, 0, "%MB104")]
     [InlineData("%MW100", 0, 0, "%MW100")]
-    public void CalculateAddress_ProducesAuditableOffsets(string address, int bytes, int bits, string expected)
+    [InlineData("%MW43000", 52, 0, "%MW43026")]
+    [InlineData("%MW43000", 3, 0, "%MB86003")]
+    [InlineData("%ID15", 8, 0, "%ID17")]
+    [InlineData("%QL10", 16, 0, "%QL12")]
+    [InlineData("%MX3.7", 1, 2, "%MX5.1")]
+    [InlineData("%MB200", 2, 3, "%MX202.3")]
+    [InlineData("%I4.7", 0, 1, "%IX5.0")]
+    [InlineData("", 10, 2, "")]
+    [InlineData("unknown", 1, 0, "")]
+    public void CalculateAddress_ProducesFinalAddress(string address, int bytes, int bits, string expected)
     {
         Assert.Equal(expected, InoSymbolParser.CalculateAddress(address, bytes, bits));
     }
@@ -51,7 +60,7 @@ public sealed class InoSymbolParserTests
         try
         {
             var result = new InoSymbolParser().Parse(xmlPath);
-            new ExcelExportService().Export(result, xlsxPath, new ExportOptions(false, true, false));
+            new ExcelExportService().Export(result, xlsxPath, new ExportOptions(false, true, false, LegacyFormat: true));
 
             using var workbook = new XLWorkbook(xlsxPath);
             Assert.Contains("导出摘要", workbook.Worksheets.Select(x => x.Name));
@@ -120,7 +129,7 @@ public sealed class InoSymbolParserTests
                 });
             }
 
-            new ExcelExportService().Export(result, xlsxPath, new ExportOptions(false, true, true));
+            new ExcelExportService().Export(result, xlsxPath, new ExportOptions(false, true, true, LegacyFormat: true));
 
             using var workbook = new XLWorkbook(xlsxPath);
             foreach (var sheetName in new[] { "全部符号", "映射变量", "展开变量" })
@@ -151,6 +160,161 @@ public sealed class InoSymbolParserTests
         finally
         {
             File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void InterfaceSheet_PreservesMemberAndIndexCommentsAndUsesArrayStride()
+    {
+        var path = CreateSampleXml();
+        var output = Path.ChangeExtension(path, ".xlsx");
+        try
+        {
+            var xml = File.ReadAllText(path)
+                .Replace("byteoffset=\"2\" vartype=\"VAR\" />",
+                    "byteoffset=\"2\" vartype=\"VAR\"><Comment>运行状态</Comment><Comment index=\"1\">自动</Comment></UserDefElement>")
+                .Replace("</TypeList>", """
+                    <TypeArray name="T_EQUIP" size="16" nativesize="16" typeclass="Array" basetype="T_设备" iecname="ARRAY [1..2] OF 设备">
+                      <ArrayDim minrange="1" maxrange="2" />
+                    </TypeArray></TypeList>
+                    """)
+                .Replace("name=\"设备1\" type=\"T_设备\"", "name=\"设备1\" type=\"T_EQUIP\"");
+            File.WriteAllText(path, xml);
+            var data = new InoSymbolParser().Parse(path);
+            Assert.True(data.HasComments);
+            new ExcelExportService().Export(data, output, new ExportOptions());
+            using (var doc = DocumentFormat.OpenXml.Packaging.SpreadsheetDocument.Open(output, false))
+                Assert.Empty(new DocumentFormat.OpenXml.Validation.OpenXmlValidator()
+                    .Validate(doc, TestContext.Current.CancellationToken).Select(e => e.Description));
+            using var book = new XLWorkbook(output);
+            var sheet = book.Worksheet("上位机对接");
+            Assert.Single(book.Worksheets);
+            Assert.Equal(new[] { "变量名", "数据类型", "类型归属", "注释", "完整路径", "地址" },
+                sheet.Row(1).Cells(1, 6).Select(c => c.GetString()));
+            Assert.True(sheet.AutoFilter.IsEnabled);
+            Assert.Equal("G01_配方", sheet.Cell("A2").GetString());
+            Assert.Equal("工程结构体", sheet.Cell("C3").GetString());
+            Assert.Equal("测试 注释", sheet.Cell("D3").GetString());
+            Assert.Equal("运行状态", sheet.Cell("D6").GetString());
+            Assert.Equal("自动", sheet.Cell("D8").GetString());
+            Assert.Equal(4, sheet.Row(8).OutlineLevel);
+            Assert.Equal("G01_配方.设备1[2].状态[1]", sheet.Cell("E14").GetString());
+            Assert.Equal("%MB111", sheet.Cell("F14").GetString());
+            Assert.Equal("基本类型", sheet.Cell("C14").GetString());
+            Assert.True(sheet.Cell("F20").IsEmpty());
+        }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(output);
+        }
+    }
+
+    private static void WriteComments(string file, params (string Path, string Comment)[] entries)
+    {
+        using var book = new XLWorkbook();
+        var sheet = book.AddWorksheet("Sheet1");
+        sheet.Cell("A1").Value = "InoProshop Element Comments File";
+        sheet.Cell("B1").Value = "名称";
+        sheet.Cell("C1").Value = "注释";
+        var row = 2;
+        foreach (var entry in entries)
+        {
+            sheet.Cell(row, 2).Value = entry.Path;
+            sheet.Cell(row++, 3).Value = entry.Comment;
+        }
+        book.SaveAs(file);
+    }
+
+    [Fact]
+    public void ImportedComments_FollowPathsAndIndicesThroughExport()
+    {
+        var xml = CreateSampleXml();
+        var comments = Path.ChangeExtension(xml, ".comments.xlsx");
+        var output = Path.ChangeExtension(xml, ".xlsx");
+        try
+        {
+            WriteComments(comments, ("设备1", ""), ("设备1.状态[2]", "停止"),
+                ("Application.G01_配方.设备1.状态[0]", "启动"), ("设备1.状态", "设备状态"),
+                ("批次", "批次标志"), ("批次[0]", "第一批"), ("批次[0]", "第一批"));
+            var result = new InoSymbolParser().Parse(xml, comments);
+            Assert.Equal(5, result.MatchedComments.Count);
+            Assert.Empty(result.Warnings);
+            Assert.Contains(result.MatchedComments, x => x.Comment == "停止" && x.DirectAddress == "%MB104");
+            Assert.Equal("批次标志", result.Symbols[1].Comment);
+            Assert.Contains(result.ExpandedVariables, x => x.VariablePath.EndsWith("批次[1]") && x.Comment == "");
+            new ExcelExportService().Export(result, output, new ExportOptions());
+            using var book = new XLWorkbook(output);
+            var rows = book.Worksheet("上位机对接").RowsUsed().Skip(2)
+                .ToDictionary(r => r.Cell(5).GetString(), r => r.Cell(4).GetString());
+            Assert.Equal("测试 注释", rows["G01_配方.设备1"]);
+            Assert.Equal("设备状态", rows["G01_配方.设备1.状态"]);
+            Assert.Equal("启动", rows["G01_配方.设备1.状态[0]"]);
+            Assert.Empty(rows["G01_配方.设备1.状态[1]"]);
+            Assert.Equal("停止", rows["G01_配方.设备1.状态[2]"]);
+            Assert.Equal("第一批", rows["G01_配方.批次[0]"]);
+            Assert.Equal(6, rows.Values.Count(x => x.Length > 0));
+        }
+        finally
+        {
+            File.Delete(xml);
+            File.Delete(comments);
+            File.Delete(output);
+        }
+    }
+
+    [Fact]
+    public void ImportedComments_SkipAmbiguousPathsAndConflictsAndPreferQualifiedNames()
+    {
+        var xml = CreateSampleXml();
+        var comments = Path.ChangeExtension(xml, ".comments.xlsx");
+        try
+        {
+            File.WriteAllText(xml, File.ReadAllText(xml).Replace("<Node name=\"Application\">", """
+                <Node name="Application">
+                  <Node name="G02"><Node name="批次" type="T_ARRAY_BOOL" /></Node>
+                """));
+            WriteComments(comments, ("批次[0]", "同名"), ("g02.批次[1]", "第二组"),
+                ("设备1", "简写"), ("G01_配方.设备1", "整机"), ("就绪", "冲突1"),
+                ("就绪", "冲突2"), ("不存在", "未知"));
+            var result = new InoSymbolParser().Parse(xml, comments);
+            Assert.Equal(2, result.MatchedComments.Count);
+            Assert.Equal("整机", result.Symbols.Single(x => x.Name == "设备1").Comment);
+            Assert.Empty(result.Symbols.Single(x => x.Name == "就绪").Comment);
+            Assert.Equal("Application.G02.批次[1]", Assert.Single(result.ExpandedVariables,
+                x => x.Comment == "第二组").VariablePath);
+            Assert.Contains("4 条注释未采用", result.CommentWarning);
+        }
+        finally
+        {
+            File.Delete(xml);
+            File.Delete(comments);
+        }
+    }
+
+    [Fact]
+    public void ImportedComments_DistinguishEmptyTableFromMissingHeaders()
+    {
+        var xml = CreateSampleXml();
+        var comments = Path.ChangeExtension(xml, ".comments.xlsx");
+        try
+        {
+            WriteComments(comments, ("设备1", "  "));
+            var result = new InoSymbolParser().Parse(xml, comments);
+            Assert.Empty(result.MatchedComments);
+            Assert.Contains("没有非空注释", result.CommentWarning);
+            Assert.Equal("测试 注释", result.Symbols[0].Comment);
+            using (var book = new XLWorkbook())
+            {
+                book.AddWorksheet("其他表").Cell("A1").Value = "无关列";
+                book.SaveAs(comments);
+            }
+            Assert.Throws<InvalidDataException>(() => new InoSymbolParser().Parse(xml, comments));
+        }
+        finally
+        {
+            File.Delete(xml);
+            File.Delete(comments);
         }
     }
 

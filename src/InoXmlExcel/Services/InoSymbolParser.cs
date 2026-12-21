@@ -9,9 +9,7 @@ namespace InoXmlExcel.Services;
 
 public sealed partial class InoSymbolParser
 {
-    private const int MaxExpandedVariables = 250_000;
-
-    public ParseResult Parse(string filePath)
+    public ParseResult Parse(string filePath, string? commentsPath = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         if (!File.Exists(filePath))
@@ -37,7 +35,14 @@ public sealed partial class InoSymbolParser
         var result = new ParseResult { Metadata = metadata };
         var typeMap = ReadTypes(root, result);
         ReadSymbols(root, typeMap, result);
-        ExpandSymbols(typeMap, result);
+        result.Tree = new VariableTree(typeMap, result.Warnings);
+        foreach (var symbol in result.Symbols)
+            result.Tree.Measure(symbol.TypeName);
+        result.HasComments = result.Symbols.Any(x => x.Comment.Length > 0 || x.IndexComments != null)
+            || result.Types.Any(t => t.Comment.Length > 0 || t.IndexComments != null
+                || t.Members.Any(m => m.Comment.Length > 0 || m.IndexComments != null));
+        if (!string.IsNullOrWhiteSpace(commentsPath))
+            ElementComments.Apply(result, commentsPath);
         return result;
     }
 
@@ -79,6 +84,9 @@ public sealed partial class InoSymbolParser
                 IecName = Attr(element, "iecname"),
                 TypeClass = Attr(element, "typeclass"),
                 Size = IntAttr(element, "size"),
+                NativeSize = IntAttr(element, "nativesize"),
+                Comment = ReadComment(element),
+                IndexComments = ReadIndexComments(element),
                 BaseType = NullIfEmpty(Attr(element, "basetype")),
                 PouClass = NullIfEmpty(Attr(element, "pouclass"))
             };
@@ -94,7 +102,10 @@ public sealed partial class InoSymbolParser
                     Attr(member, "type"),
                     IntAttr(member, "byteoffset"),
                     IntAttr(member, "bitoffset"),
-                    Attr(member, "vartype")));
+                    Attr(member, "vartype"),
+                    ReadComment(member),
+                    Attr(member, "directaddress"),
+                    ReadIndexComments(member)));
             }
 
             if (!map.TryAdd(name, definition))
@@ -149,171 +160,59 @@ public sealed partial class InoSymbolParser
                 Attr(node, "access"),
                 directAddress,
                 !string.IsNullOrWhiteSpace(directAddress),
-                NormalizeComment(Child(node, "Comment")?.Value)));
+                ReadComment(node),
+                ReadIndexComments(node)));
         }
 
         foreach (var child in node.Elements().Where(x => x.Name.LocalName == "Node"))
             VisitNode(child, path, types, result, ref sequence);
     }
 
-    private static void ExpandSymbols(IReadOnlyDictionary<string, PlcTypeDefinition> types, ParseResult result)
-    {
-        var sequence = 1;
-        foreach (var symbol in result.Symbols)
-        {
-            ExpandType(
-                types,
-                result,
-                symbol,
-                symbol.TypeName,
-                symbol.FullPath,
-                0,
-                0,
-                0,
-                new HashSet<string>(StringComparer.Ordinal),
-                ref sequence);
-
-            if (result.ExpandedVariables.Count >= MaxExpandedVariables)
-            {
-                result.Warnings.Add($"展开变量超过 {MaxExpandedVariables:N0} 行，已停止继续展开。原始符号仍完整保留。");
-                break;
-            }
-        }
-    }
-
-    private static void ExpandType(
-        IReadOnlyDictionary<string, PlcTypeDefinition> types,
-        ParseResult result,
-        PlcSymbol symbol,
-        string typeName,
-        string path,
-        int byteOffset,
-        int bitOffset,
-        int depth,
-        HashSet<string> typeStack,
-        ref int sequence)
-    {
-        if (result.ExpandedVariables.Count >= MaxExpandedVariables)
-            return;
-        if (depth > 20)
-        {
-            result.Warnings.Add($"类型展开深度超过限制：{path}。");
-            AddLeaf(types, result, symbol, typeName, path, byteOffset, bitOffset, ref sequence);
-            return;
-        }
-        if (!types.TryGetValue(typeName, out var type))
-        {
-            AddLeaf(types, result, symbol, typeName, path, byteOffset, bitOffset, ref sequence);
-            return;
-        }
-
-        if (type.Kind == "TypeArray" && type.BaseType is not null && type.Dimensions.Count > 0)
-        {
-            var elementSize = types.TryGetValue(type.BaseType, out var baseType) ? Math.Max(baseType.Size, 1) : 1;
-            var linearIndex = 0;
-            foreach (var indices in EnumerateIndices(type.Dimensions))
-            {
-                var suffix = string.Concat(indices.Select(x => $"[{x.ToString(CultureInfo.InvariantCulture)}]"));
-                ExpandType(types, result, symbol, type.BaseType, path + suffix,
-                    checked(byteOffset + linearIndex * elementSize), bitOffset, depth + 1, typeStack, ref sequence);
-                linearIndex++;
-            }
-            return;
-        }
-
-        if (type.Kind == "TypeUserDef" && type.Members.Count > 0)
-        {
-            if (!typeStack.Add(typeName))
-            {
-                result.Warnings.Add($"检测到递归类型：{typeName}。已在 {path} 停止展开。");
-                AddLeaf(types, result, symbol, typeName, path, byteOffset, bitOffset, ref sequence);
-                return;
-            }
-
-            foreach (var member in type.Members)
-            {
-                ExpandType(types, result, symbol, member.TypeName, path + "." + member.Name,
-                    checked(byteOffset + member.ByteOffset), bitOffset + member.BitOffset,
-                    depth + 1, typeStack, ref sequence);
-            }
-            typeStack.Remove(typeName);
-            return;
-        }
-
-        AddLeaf(types, result, symbol, typeName, path, byteOffset, bitOffset, ref sequence);
-    }
-
-    private static void AddLeaf(
-        IReadOnlyDictionary<string, PlcTypeDefinition> types,
-        ParseResult result,
-        PlcSymbol symbol,
-        string typeName,
-        string path,
-        int byteOffset,
-        int bitOffset,
-        ref int sequence)
-    {
-        types.TryGetValue(typeName, out var type);
-        result.ExpandedVariables.Add(new ExpandedVariable(
-            sequence++,
-            symbol.Group,
-            symbol.Category,
-            symbol.FullPath,
-            path,
-            type?.IecName ?? TrimTypePrefix(typeName),
-            type?.TypeClass ?? "Unknown",
-            type?.Size ?? 0,
-            symbol.Access,
-            symbol.DirectAddress,
-            byteOffset,
-            bitOffset,
-            CalculateAddress(symbol.DirectAddress, byteOffset, bitOffset),
-            symbol.Comment));
-    }
-
-    private static IEnumerable<int[]> EnumerateIndices(IReadOnlyList<ArrayDimension> dimensions)
-    {
-        var current = new int[dimensions.Count];
-        return Walk(0);
-
-        IEnumerable<int[]> Walk(int depth)
-        {
-            if (depth == dimensions.Count)
-            {
-                yield return (int[])current.Clone();
-                yield break;
-            }
-            for (var i = dimensions[depth].Min; i <= dimensions[depth].Max; i++)
-            {
-                current[depth] = i;
-                foreach (var item in Walk(depth + 1))
-                    yield return item;
-            }
-        }
-    }
-
     internal static string CalculateAddress(string directAddress, int byteOffset, int bitOffset)
     {
-        if (string.IsNullOrWhiteSpace(directAddress))
-            return string.Empty;
-        if (byteOffset == 0 && bitOffset == 0)
-            return directAddress;
-
+        if (string.IsNullOrWhiteSpace(directAddress)) return "";
+        if (byteOffset == 0 && bitOffset == 0) return directAddress.Trim();
         var match = DirectAddressRegex().Match(directAddress.Trim());
-        if (!match.Success)
-            return $"{directAddress} + {byteOffset} byte" + (bitOffset == 0 ? string.Empty : $" + {bitOffset} bit");
+        if (!match.Success || !long.TryParse(match.Groups[2].Value, out var index)) return "";
 
-        var prefix = match.Groups[1].Value;
-        var baseNumber = long.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
-        var baseBit = match.Groups[3].Success ? int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture) : 0;
+        var prefix = match.Groups[1].Value.ToUpperInvariant();
+        var width = prefix[^1] switch { 'W' => 2, 'D' => 4, 'L' => 8, _ => 1 };
+        var bit = 0;
+        if (match.Groups[3].Success && !int.TryParse(match.Groups[3].Value, out bit)) return "";
+        var bits = (long)bit + bitOffset;
+        var bytes = checked(index * width + byteOffset + bits / 8);
+        if (prefix.EndsWith('X') || match.Groups[3].Success || bits % 8 != 0)
+            return $"{prefix[..2]}X{bytes}.{bits % 8}";
+        // A misaligned field cannot be represented by an integral word index.
+        return bytes % width == 0 ? $"{prefix}{bytes / width}" : $"{prefix[..2]}B{bytes}";
+    }
 
-        if (prefix.EndsWith('X'))
+    private static string ReadComment(XElement element)
+    {
+        foreach (var name in new[] { "Comment", "Documentation", "Description" })
         {
-            var totalBits = baseBit + checked(byteOffset * 8) + bitOffset;
-            return $"{prefix}{baseNumber + totalBits / 8}.{totalBits % 8}";
+            var value = element.Elements().FirstOrDefault(x =>
+                x.Name.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase) && Attr(x, "index") == "")?.Value;
+            if (!string.IsNullOrWhiteSpace(value)) return NormalizeComment(value);
+            value = Attr(element, name.ToLowerInvariant());
+            if (value.Length > 0) return NormalizeComment(value);
         }
+        return "";
+    }
 
-        return $"{directAddress} + {byteOffset} byte" + (bitOffset == 0 ? string.Empty : $" + {bitOffset} bit");
+    private static Dictionary<string, string>? ReadIndexComments(XElement element)
+    {
+        Dictionary<string, string>? comments = null;
+        foreach (var child in element.Elements())
+        {
+            var index = Attr(child, "index");
+            if (index.Length == 0) continue;
+            var text = child.Name.LocalName == "Comment" ? NormalizeComment(child.Value) : ReadComment(child);
+            if (text.Length == 0) continue;
+            var key = index.Trim('[', ']').Replace(" ", "").Replace("][", ",");
+            (comments ??= [])[key] = text;
+        }
+        return comments;
     }
 
     private static string ResolveGroup(IReadOnlyList<string> path)
@@ -340,7 +239,7 @@ public sealed partial class InoSymbolParser
         parent?.Elements().FirstOrDefault(x => x.Name.LocalName == localName);
 
     private static string Attr(XElement? element, string name) =>
-        element?.Attributes().FirstOrDefault(x => x.Name.LocalName == name)?.Value.Trim() ?? string.Empty;
+        element?.Attributes().FirstOrDefault(x => x.Name.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase))?.Value.Trim() ?? string.Empty;
 
     private static int IntAttr(XElement element, string name) =>
         int.TryParse(Attr(element, name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : 0;

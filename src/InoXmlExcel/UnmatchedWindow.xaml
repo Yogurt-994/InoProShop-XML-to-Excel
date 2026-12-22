@@ -26,7 +26,7 @@
                 <DataGridTextColumn Header="候选变量" Binding="{Binding Item.CandidatePath}" Width="1.3*" MinWidth="205"/>
                 <DataGridTextColumn Header="类型" Binding="{Binding Item.TargetType}" Width="94"/>
                 <DataGridTextColumn Header="地址" Binding="{Binding Item.Address}" Width="112"/>
-                <DataGridTextColumn Header="来源" Binding="{Binding Item.Source}" Width="78"/>
+                <DataGridTextColumn Header="来源" Binding="{Binding Item.Source}" Width="140"/>
             </DataGrid.Columns>
         </DataGrid>
         <TextBlock Grid.Row="2" x:Name="EmptyText" Text="没有符合筛选条件的记录" Foreground="{StaticResource MutedBrush}"

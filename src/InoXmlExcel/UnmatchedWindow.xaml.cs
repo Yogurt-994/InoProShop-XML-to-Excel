@@ -51,7 +51,7 @@ public partial class UnmatchedWindow : Window
         ToggleButton.IsEnabled = row?.Item.CanAccept == true;
         ToggleButton.Content = row?.Accepted == true ? "撤销确认" : "确认匹配";
         Detail.Text = row == null ? "请选择一条记录。" :
-            $"{row.Item.SourcePath}    {row.Item.Comment}\n" +
+            $"{row.Item.Source}    {row.Item.SourcePath}    {row.Item.Comment}\n" +
             (row.Item.CandidatePath.Length > 0 ? $"→ {row.Item.CandidatePath}    {row.Item.TargetType}    {row.Item.Address}\n" : "") +
             (row.Accepted ? "已确认此别名，可撤销。" : $"{row.Item.Reason}。{row.Item.Action}");
     }

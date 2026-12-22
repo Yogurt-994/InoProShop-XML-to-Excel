@@ -8,9 +8,9 @@ internal static class CommentReview
     private sealed record Scope(PlcSymbol Symbol, string Path);
     private sealed record Candidate(PlcSymbol Symbol, VariableRow Row);
 
-    internal static void Analyze(ParseResult data, string? dutPath)
+    internal static void Analyze(ParseResult data, string[] dutPaths)
     {
-        var dut = string.IsNullOrWhiteSpace(dutPath) ? null : DutCatalog.Load(dutPath, data);
+        var dut = dutPaths.Length == 0 ? null : DutCatalog.Load(dutPaths, data);
         var typeNotes = data.Types.Any(t => t.Grouped?.HasChildren == true || t.IndexComments != null ||
             t.Members.Any(m => m.Grouped?.HasChildren == true || m.IndexComments != null));
         foreach (var symbol in data.Symbols)
@@ -51,10 +51,16 @@ internal static class CommentReview
             }
             var suffix = path[rootLength..];
             path = scope.Path + suffix;
-            if (dut != null && dut.Resolve(scope.Symbol, suffix, out var dutType))
+            string? conflict = null;
+            if (dut != null && dut.Resolve(scope.Symbol, suffix, out var dutType, out conflict))
             {
                 data.UnmatchedComments.Add(note with { DutVerified = true, TargetType = dutType,
                     Reason = "DUT 有此成员，符号 XML 未导出", Action = "仅作参考；请在符号配置中导出此成员" });
+                continue;
+            }
+            if (conflict != null)
+            {
+                data.UnmatchedComments.Add(note with { Reason = conflict, Action = "核对或移除冲突的 DUT 文件" });
                 continue;
             }
             var dot = path.LastIndexOf('.');

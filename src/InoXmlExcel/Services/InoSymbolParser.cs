@@ -9,7 +9,11 @@ namespace InoXmlExcel.Services;
 
 public sealed partial class InoSymbolParser
 {
-    public ParseResult Parse(string filePath, string? commentsPath = null, string? dutPath = null)
+    public ParseResult Parse(string filePath, string? commentsPath = null, string? dutPath = null) =>
+        ParseMany(filePath, string.IsNullOrWhiteSpace(commentsPath) ? [] : [commentsPath],
+            string.IsNullOrWhiteSpace(dutPath) ? [] : [dutPath]);
+
+    public ParseResult ParseMany(string filePath, IEnumerable<string> commentPaths, IEnumerable<string> dutPaths)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         if (!File.Exists(filePath))
@@ -41,9 +45,9 @@ public sealed partial class InoSymbolParser
         result.HasSourceComments = result.Symbols.Any(x => x.Comment.Length > 0 || x.IndexComments != null || x.Grouped?.HasChildren == true)
             || result.Types.Any(t => t.Comment.Length > 0 || t.IndexComments != null || t.Grouped?.HasChildren == true
                 || t.Members.Any(m => m.Comment.Length > 0 || m.IndexComments != null || m.Grouped?.HasChildren == true));
-        if (!string.IsNullOrWhiteSpace(commentsPath))
-            ElementComments.Apply(result, commentsPath);
-        CommentReview.Analyze(result, dutPath);
+        var tables = ImportFiles.Unique(commentPaths);
+        if (tables.Length > 0) ElementComments.Apply(result, tables);
+        CommentReview.Analyze(result, ImportFiles.Unique(dutPaths));
         return result;
     }
 

@@ -14,9 +14,7 @@ public partial class MainWindow : Window
     private readonly InoSymbolParser _parser = new();
     private readonly ExcelExportService _exporter = new();
     private ParseResult? _result;
-    private string? _sourcePath;
-    private string? _commentsPath;
-    private string? _dutPath;
+    private ImportFiles? _files;
     private readonly ObservableCollection<PlcSymbol> _visibleSymbols = [];
 
     public MainWindow()
@@ -37,67 +35,63 @@ public partial class MainWindow : Window
             Multiselect = false
         };
         if (dialog.ShowDialog(this) == true)
-            _ = LoadXmlAsync(dialog.FileName);
+            _ = LoadXmlAsync(new(dialog.FileName, [], []));
     }
 
-    private void ChooseComments_Click(object sender, RoutedEventArgs e)
+    private void ChooseComments_Click(object sender, RoutedEventArgs e) => ChooseFiles(true);
+    private void ChooseDut_Click(object sender, RoutedEventArgs e) => ChooseFiles(false);
+
+    private void ChooseFiles(bool comments)
     {
-        if (_sourcePath is null) return;
+        if (_files == null) return;
         var dialog = new OpenFileDialog
         {
-            Title = "选择 InoProShop 全局变量注释表",
-            InitialDirectory = Path.GetDirectoryName(_sourcePath),
-            Filter = "Excel 注释表 (*.xls;*.xlsx)|*.xls;*.xlsx"
+            Title = comments ? "添加全局变量注释表（可多选）" : "添加同一工程的 DUT 定义（可多选）",
+            InitialDirectory = Path.GetDirectoryName(_files.Xml),
+            Filter = comments ? "Excel 注释表 (*.xls;*.xlsx)|*.xls;*.xlsx" : "ST 文本或 PLCopen XML|*.st;*.txt;*.dut;*.xml",
+            Multiselect = true
         };
         if (dialog.ShowDialog(this) == true)
-            _ = LoadXmlAsync(_sourcePath, dialog.FileName, _dutPath);
+            _ = LoadXmlAsync(comments ? _files.Append(dialog.FileNames, []) : _files.Append([], dialog.FileNames));
     }
 
     private void ClearComments_Click(object sender, RoutedEventArgs e)
     {
-        if (_sourcePath is not null) _ = LoadXmlAsync(_sourcePath, null, _dutPath);
-    }
-
-    private void ChooseDut_Click(object sender, RoutedEventArgs e)
-    {
-        if (_sourcePath == null) return;
-        var dialog = new OpenFileDialog
-        {
-            Title = "选择同一工程的结构体定义",
-            InitialDirectory = Path.GetDirectoryName(_sourcePath),
-            Filter = "ST 文本或 PLCopen XML|*.st;*.txt;*.dut;*.xml"
-        };
-        if (dialog.ShowDialog(this) == true) _ = LoadXmlAsync(_sourcePath, _commentsPath, dialog.FileName);
+        if (_files != null) _ = LoadXmlAsync(_files with { Comments = [] });
     }
 
     private void ClearDut_Click(object sender, RoutedEventArgs e)
     {
-        if (_sourcePath != null) _ = LoadXmlAsync(_sourcePath, _commentsPath);
+        if (_files != null) _ = LoadXmlAsync(_files with { Duts = [] });
     }
 
-    private async Task LoadXmlAsync(string path, string? commentsPath = null, string? dutPath = null)
+    private void RemoveFile_Click(object sender, RoutedEventArgs e)
     {
-        SetBusy(true, commentsPath is null ? "正在解析 XML、类型定义和变量映射..." : "正在按变量路径和数组下标匹配注释...");
+        if (_files != null && sender is Button { Tag: string path }) _ = LoadXmlAsync(_files.Remove(path));
+    }
+
+    private static void ShowFiles(ItemsControl list, Button add, Button clear, string label, string[] files)
+    {
+        list.ItemsSource = files.Select(path => new { Path = path, Name = Path.GetFileName(path) }).ToList();
+        clear.Visibility = files.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        add.Content = files.Length == 0 ? $"导入{label}（多选）" : $"追加{label}（{files.Length}）";
+    }
+
+    private async Task LoadXmlAsync(ImportFiles files)
+    {
+        var path = files.Xml;
+        SetBusy(true, $"正在解析 XML、{files.Comments.Length} 份注释表和 {files.Duts.Length} 份 DUT…");
         try
         {
-            var parsed = await Task.Run(() => _parser.Parse(path, commentsPath, dutPath));
+            var parsed = await Task.Run(() => _parser.ParseMany(path, files.Comments, files.Duts));
             _result = null;
-            _commentsPath = commentsPath;
-            _dutPath = dutPath;
-            DutFileText.Visibility = ClearDutButton.Visibility = dutPath == null ? Visibility.Collapsed : Visibility.Visible;
-            DutFileText.Text = Path.GetFileName(dutPath);
-            DutFileText.ToolTip = dutPath;
-            DutButton.Content = dutPath == null ? "导入 DUT（可选）" : "更换 DUT";
-            var loaded = commentsPath is not null ? Visibility.Visible : Visibility.Collapsed;
-            CommentsFileText.Visibility = ClearCommentsButton.Visibility = MatchPanel.Visibility = loaded;
-            CommentsFileText.Text = Path.GetFileName(commentsPath);
-            CommentsFileText.ToolTip = commentsPath;
-            CommentsButton.Content = commentsPath is null ? "导入注释表（可选）" : "更换注释表";
+            _files = files;
+            ShowFiles(CommentFiles, CommentsButton, ClearCommentsButton, "注释表", files.Comments);
+            ShowFiles(DutFiles, DutButton, ClearDutButton, " DUT", files.Duts);
             SearchBox.Clear();
             MappedOnlyCheck.IsChecked = false;
             UpdateReview(parsed);
             MatchedOnlyCheck.IsChecked = MatchedOnlyCheck.IsEnabled;
-            _sourcePath = path;
             FileNameText.Text = Path.GetFileName(path);
             FileNameText.ToolTip = path;
             ProjectNameText.Text = string.IsNullOrWhiteSpace(parsed.Metadata.ProjectName) ? "未命名项目" : parsed.Metadata.ProjectName;
@@ -131,10 +125,10 @@ public partial class MainWindow : Window
 
     private async void Export_Click(object sender, RoutedEventArgs e)
     {
-        if (_result is null || _sourcePath is null)
+        if (_result is null || _files is null)
             return;
 
-        var defaultName = Path.GetFileNameWithoutExtension(_sourcePath) + (LegacyCheck.IsChecked == true ? "_符号变量.xlsx" : "_上位机对接.xlsx");
+        var defaultName = Path.GetFileNameWithoutExtension(_files.Xml) + (LegacyCheck.IsChecked == true ? "_符号变量.xlsx" : "_上位机对接.xlsx");
         var dialog = new SaveFileDialog
         {
             Title = "导出 Excel 文件",
@@ -147,9 +141,9 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog(this) != true)
             return;
 
-        if (string.Equals(dialog.FileName, _commentsPath, StringComparison.OrdinalIgnoreCase))
+        if (_files.Contains(dialog.FileName))
         {
-            MessageBox.Show(this, "请另选文件名，以免覆盖注释表。", "导出 Excel");
+            MessageBox.Show(this, "请另选文件名，以免覆盖输入文件。", "导出 Excel");
             return;
         }
         SetBusy(true, "正在生成 Excel 工作簿...");
@@ -201,11 +195,15 @@ public partial class MainWindow : Window
         UnmatchedButton.Visibility = pending + accepted > 0 ? Visibility.Visible : Visibility.Collapsed;
         UnmatchedButton.Content = $"未匹配注释 {pending:N0}  ·  已确认 {accepted:N0}";
         MatchedOnlyCheck.IsEnabled = data.MatchedComments.Count > 0;
-        MatchPanel.Visibility = _commentsPath != null || accepted > 0 ? Visibility.Visible : Visibility.Collapsed;
-        MatchSummary.Text = _commentsPath != null ? data.CommentSummary : $"已确认 {accepted:N0} 条 XML 别名";
+        MatchPanel.Visibility = _files?.Comments.Length > 0 || accepted > 0 ? Visibility.Visible : Visibility.Collapsed;
+        MatchSummary.Text = _files?.Comments.Length > 0 ? data.CommentSummary : $"已确认 {accepted:N0} 条 XML 别名";
         CommentNotice.Text = data.CommentWarning;
         if (!data.HasComments) CommentNotice.Text += "源文件缺少变量注释，可导入注释表，否则注释列留空。";
-        if (_dutPath != null) CommentNotice.Text += $"DUT 核对到 {data.UnmatchedComments.Count(n => n.DutVerified)} 条未导出成员注释。";
+        if (_files?.Duts.Length > 0) CommentNotice.Text += $"DUT 核对到 {data.UnmatchedComments.Count(n => n.DutVerified)} 条未导出成员注释。";
+        if (data.DutConflicts.Count > 0) CommentNotice.Text += $"有 {data.DutConflicts.Count} 个 DUT 成员定义冲突，悬停查看详情。";
+        if (data.SkippedDuts.Count > 0) CommentNotice.Text += $"已跳过 {data.SkippedDuts.Count} 份无结构体成员的 DUT，悬停查看详情。";
+        CommentNotice.ToolTip = data.DutConflicts.Count + data.SkippedDuts.Count == 0 ? null :
+            string.Join("\n", data.DutConflicts.Concat(data.SkippedDuts));
         CommentNotice.Visibility = CommentNotice.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -239,39 +237,33 @@ public partial class MainWindow : Window
 
     private void Window_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = TryGetFiles(e.Data, out _, out _) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Effects = e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files && files.All(ImportFiles.Supported)
+            ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
-    private void Window_Drop(object sender, DragEventArgs e)
+    private async void Window_Drop(object sender, DragEventArgs e)
     {
-        if (TryGetFiles(e.Data, out var xml, out var comments))
-            _ = LoadXmlAsync(xml, comments, xml == _sourcePath && comments != null ? _dutPath : null);
-    }
-
-    private bool TryGetFiles(IDataObject data, out string xml, out string? comments)
-    {
-        xml = "";
-        comments = null;
-        if (data.GetData(DataFormats.FileDrop) is not string[] { Length: 1 or 2 } files) return false;
-        foreach (var file in files)
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } paths) return;
+        e.Handled = true;
+        SetBusy(true, "正在识别符号 XML、注释表和 DUT…");
+        try
         {
-            switch (Path.GetExtension(file).ToLowerInvariant())
-            {
-                case ".xml" when xml.Length == 0: xml = file; break;
-                case ".xls" or ".xlsx" when comments is null: comments = file; break;
-                default: return false;
-            }
+            var files = await Task.Run(() => ImportFiles.FromDrop(paths, _files));
+            await LoadXmlAsync(files);
         }
-        if (xml.Length == 0) xml = _sourcePath ?? "";
-        return xml.Length > 0;
+        catch (Exception ex)
+        {
+            SetBusy(false, "未导入拖入的文件，请检查文件类型。");
+            MessageBox.Show(this, ex.Message, "导入失败", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void SetBusy(bool busy, string? message = null)
     {
         AllowDrop = XmlButton.IsEnabled = !busy;
         DutButton.IsEnabled = ClearDutButton.IsEnabled = CommentsButton.IsEnabled = ClearCommentsButton.IsEnabled = ExportButton.IsEnabled = !busy && _result is not null;
-        UnmatchedButton.IsEnabled = !busy;
+        CommentFiles.IsEnabled = DutFiles.IsEnabled = UnmatchedButton.IsEnabled = !busy;
         BusyProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         if (message is not null) StatusText.Text = message;
         Mouse.OverrideCursor = busy ? Cursors.Wait : null;

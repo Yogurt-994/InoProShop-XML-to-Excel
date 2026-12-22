@@ -1,18 +1,24 @@
-# <img src="src/InoXmlExcel/Assets/InoXmlExcel.png" width="40" height="40" alt=""> PLC XML 转 Excel v1.3.3
+# <img src="src/InoXmlExcel/Assets/InoXmlExcel.png" width="40" height="40" alt=""> PLC XML 转 Excel v1.3.4
 
 将 InoProShop / CODESYS 导出的 Symbolconfiguration XML 转为可筛选、可折叠的 Excel 对接表。
 
 从 [Releases](https://github.com/Yogurt-994/InoProShop-XML-to-Excel/releases/latest) 下载 Windows x64 单文件版（`.exe`），双击即可运行，无需另装 .NET。若下载的是原版 ZIP，请完整解压后运行 `InoXmlExcel.exe`。
 
-选择或拖入 XML，可同时拖入一份 InoProShop 全局变量注释表（.xls 或 .xlsx），再点击“导出 Excel”。
+选择或拖入 XML，可同时拖入多份 InoProShop 全局变量注释表（.xls 或 .xlsx），再点击“导出 Excel”。
 
 ## 导入变量注释
 
 直接打开 XML 即可读取 InoProShop 分组注释（`GrpComment`）。程序优先提取简体中文，顶层只显示标题，成员和数组项按名称与下标显示各自的注释。省略的数组项保留空位，未导出的成员不会挤占其他变量的注释。
 
-也可以在打开 XML 后点击“导入注释表（可选）”。使用导出表的“名称”和“注释”列，无需调整列顺序。匹配成功后自动预览有匹配的变量，可搜索注释，取消“仅预览匹配注释”可查看顶层符号。预览筛选不影响导出范围。
+也可以在打开 XML 后点击“导入注释表（多选）”。使用导出表的“名称”和“注释”列，无需调整列顺序。匹配成功后自动预览有匹配的变量，可搜索注释，取消“仅预览匹配注释”可查看顶层符号。预览筛选不影响导出范围。
 
 优先采用带全局变量表名的路径，也可使用唯一的相对路径。比如 `设备1.状态[0]` 可对应 `Application.GVL_Main.设备1.状态[0]`。同一相对路径出现在多个变量表中时，请加上变量表名。相同路径的冲突注释跳过并提示。
+
+## 多文件导入
+
+按住 Ctrl 或 Shift 多选文件，也可分批追加。每个列表显示文件数，悬停查看完整路径。点击文件旁的“移除”可单独移除，点击“清空”只清空该类文件。可将一个符号 XML、多个注释表和多个 DUT 一起拖入。更换符号 XML 后，旧配套文件会清空。
+
+相同路径的文件自动去重。同一变量路径的相同注释只统计一次，不同注释会列出来源并留待核查。多份 DUT 可相互引用，成员定义冲突时不使用该成员进行核对。含类型声明但没有可识别结构体成员的文件会跳过并提示。某个文件读取失败时，保留上次成功导入的列表和结果。
 
 ## 审阅未匹配注释
 
@@ -20,7 +26,7 @@
 
 只有同一父路径、下标相同、名称相近且唯一的空白目标才可确认。多条注释指向同一候选时需先核对源工程。确认记录保存在当前用户的 %LOCALAPPDATA%\InoXmlExcel\Aliases 目录，按工程与文件路径区分。源注释、目标路径、类型或地址变化后需再次确认。
 
-点击“导入 DUT（可选）”可选择同一工程的 ST 文本（.st、.txt、.dut，包含 TYPE … STRUCT … END_STRUCT）或 PLCopen XML 结构体定义。支持以整数声明的数组边界。DUT 中存在而符号 XML 中缺失的成员会标为“DUT 已核对”，仅显示参考类型。请在 InoProShop 符号配置中勾选成员后重新导出 XML，以获取实际路径和地址。
+点击“导入 DUT（多选）”可选择同一工程的 ST 文本（.st、.txt、.dut，包含 TYPE … STRUCT … END_STRUCT）或 PLCopen XML 结构体定义。支持以整数声明的数组边界。DUT 中存在而符号 XML 中缺失的成员会标为“DUT 已核对”，仅显示参考类型。请在 InoProShop 符号配置中勾选成员后重新导出 XML，以获取实际路径和地址。
 
 有待处理记录时，两种导出格式均附带“未匹配注释”工作表。可按状态、来源或路径筛选。请在程序内确认别名，修改工作表不会更新本地确认记录。
 
@@ -46,7 +52,7 @@ dotnet run --project .\src\InoXmlExcel\InoXmlExcel.csproj
 
 ```powershell
 dotnet run --project .\src\InoXmlExcel\InoXmlExcel.csproj -- --convert "input.xml" "output.xlsx"
-dotnet run --project .\src\InoXmlExcel\InoXmlExcel.csproj -- --convert "input.xml" "output.xlsx" --comments "comments.xls" --dut "types.st"
+dotnet run --project .\src\InoXmlExcel\InoXmlExcel.csproj -- --convert "input.xml" "output.xlsx" --comments "comments.xls" --comments "more.xlsx" --dut "types.st" --dut "extra.xml"
 ```
 
 构建和测试：

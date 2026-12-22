@@ -19,8 +19,8 @@ internal static class AliasStore
             "InoXmlExcel", "Aliases", id + ".json");
     }
 
-    private static string Key(ParseResult data, UnmatchedComment note) => Hash(
-        note.FromXml ? "XML" : data.ExternalFile, note.SourcePath, note.Comment, note.CandidatePath,
+    private static string Key(UnmatchedComment note) => Hash(
+        note.FromXml ? "XML" : note.SourceFiles, note.SourcePath, note.Comment, note.CandidatePath,
         note.TargetType, note.Address, note.Target!.TypeName);
 
     private static HashSet<string> Read(string path) => File.Exists(path)
@@ -32,7 +32,7 @@ internal static class AliasStore
         {
             var saved = Read(FileName(data));
             foreach (var item in data.UnmatchedComments.Where(x => x.CanAccept).ToArray())
-                if (saved.Contains(Key(data, item))) data.SetAccepted(item, true);
+                if (saved.Contains(Key(item))) data.SetAccepted(item, true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -47,8 +47,8 @@ internal static class AliasStore
         if (add.Length + remove.Length == 0) return;
         var path = FileName(data);
         var saved = Read(path);
-        foreach (var item in remove) saved.Remove(Key(data, item));
-        foreach (var item in add) saved.Add(Key(data, item));
+        foreach (var item in remove) saved.Remove(Key(item));
+        foreach (var item in add) saved.Add(Key(item));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + Guid.NewGuid().ToString("N") + ".tmp";
         try

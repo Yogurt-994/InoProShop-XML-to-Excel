@@ -85,7 +85,8 @@ public sealed record ExpandedVariable(
 
 public sealed record UnmatchedComment(string SourcePath, string Comment, string Reason = "", bool FromXml = true)
 {
-    public string Source => FromXml ? "XML" : "注释表";
+    internal string SourceFiles { get; init; } = "";
+    public string Source { get; init; } = FromXml ? "XML" : "注释表";
     public string CandidatePath { get; init; } = "";
     public string Action { get; init; } = "检查变量表名、冲突注释和导出范围";
     public string TargetType { get; init; } = "";
@@ -96,7 +97,7 @@ public sealed record UnmatchedComment(string SourcePath, string Comment, string 
     public bool DutVerified { get; init; }
     internal string[] Cells => [Source, SourcePath, Comment, Status, CandidatePath, TargetType, Address, Reason, Action];
     internal static readonly string[] Headers = ["来源", "原始路径", "注释内容", "状态", "候选变量", "数据类型", "地址", "原因", "处理建议"];
-    internal static readonly int[] Widths = [13, 50, 44, 17, 48, 23, 18, 38, 50];
+    internal static readonly int[] Widths = [32, 50, 44, 17, 48, 23, 18, 38, 50];
 }
 
 public sealed class ParseResult
@@ -115,10 +116,12 @@ public sealed class ParseResult
     public List<PlcSymbol> MatchedComments { get; } = [];
     public List<UnmatchedComment> UnmatchedComments { get; } = [];
     public List<UnmatchedComment> AcceptedComments { get; } = [];
-    internal string ExternalFile { get; set; } = "";
+    internal bool HasExternalFiles { get; set; }
+    internal List<string> DutConflicts { get; } = [];
+    internal List<string> SkippedDuts { get; } = [];
     internal void RefreshWarning()
     {
-        if (ExternalFile.Length == 0) return;
+        if (!HasExternalFiles) return;
         if (CommentWarning.Length > 0) Warnings.Remove(CommentWarning);
         var missing = ExternalCount - ExternalMatched - AcceptedComments.Count(x => !x.FromXml);
         CommentWarning = ExternalCount == 0 ? "注释表中没有非空注释。" : missing == 0 ? "" :

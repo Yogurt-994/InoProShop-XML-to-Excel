@@ -8,12 +8,17 @@ internal static class ElementComments
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     // A blank value is not an instruction to clear an existing XML comment.
-    private static Dictionary<string, string> Read(string path, Dictionary<string, HashSet<string>> conflicts)
+    private sealed class Entry
+    {
+        public HashSet<string> Texts { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> Files { get; } = new(Names);
+    }
+
+    private static void Read(string path, Dictionary<string, Entry> entries)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using var reader = ExcelReaderFactory.CreateReader(file);
-        var entries = new Dictionary<string, string>(Names);
         var foundHeader = false;
         do
         {
@@ -38,19 +43,14 @@ internal static class ElementComments
                 var key = Normalize(Cell(name));
                 var text = Cell(comment);
                 if (key.Length == 0 || text.Length == 0) continue;
-                if (!entries.TryAdd(key, text) && entries[key] != text)
-                {
-                    if (!conflicts.TryGetValue(key, out var variants))
-                        conflicts[key] = variants = [entries[key]];
-                    variants.Add(text);
-                    entries[key] = "";
-                }
+                if (!entries.TryGetValue(key, out var entry)) entries[key] = entry = new();
+                entry.Texts.Add(text);
+                entry.Files.Add(path);
             }
         } while (reader.NextResult());
 
         if (!foundHeader)
             throw new InvalidDataException("未找到“名称”和“注释”列，请选择 InoProShop 导出的全局变量注释表。");
-        return entries;
     }
 
     internal static string Normalize(string path)
@@ -62,10 +62,10 @@ internal static class ElementComments
 
     private sealed record Target(PlcSymbol Symbol, VariableRow Row);
 
-    internal static void Apply(ParseResult data, string fileName)
+    internal static void Apply(ParseResult data, string[] fileNames)
     {
-        var conflicts = new Dictionary<string, HashSet<string>>(Names);
-        var entries = Read(fileName, conflicts);
+        var entries = new Dictionary<string, Entry>(Names);
+        ImportFiles.ReadEach(fileNames, path => Read(path, entries));
         var targets = new Dictionary<string, Target?>(Names);
         void Consider(string key, PlcSymbol symbol, VariableRow row)
         {
@@ -107,25 +107,30 @@ internal static class ElementComments
 
         foreach (var (key, target) in targets)
         {
-            if (target == null || entries[key].Length == 0) continue;
+            if (target == null || entries[key].Texts.Count != 1) continue;
             var fullKey = Normalize(target.Row.Path);
             // A qualified entry wins over an unqualified one, even if it conflicts.
             if (!Names.Equals(key, fullKey) && entries.ContainsKey(fullKey)) continue;
-            Match(key, target, entries[key]);
+            Match(key, target, entries[key].Texts.Single());
         }
 
-        foreach (var (key, text) in entries)
+        foreach (var (key, entry) in entries)
         {
             if (matchedEntries.Contains(key)) continue;
-            var reason = conflicts.ContainsKey(key) ? "同一路径有不同注释" :
+            var reason = entry.Texts.Count > 1 ? "同一路径有不同注释" :
                 !targets.TryGetValue(key, out var target) ? "" :
                 target == null ? "路径对应多个变量" : "已优先采用完整路径";
-            var note = conflicts.TryGetValue(key, out var variants) ? string.Join(" / ", variants) : text;
-            data.UnmatchedComments.Add(new(key, note, reason, false));
+            var paths = entry.Files.Order(Names).ToArray();
+            var names = paths.Select(Path.GetFileName).ToArray();
+            var source = string.Join("、", names.Distinct(Names).Count() == paths.Length ? names : paths);
+            data.UnmatchedComments.Add(new(key, string.Join(" / ", entry.Texts.Order(StringComparer.Ordinal)), reason, false)
+            {
+                Source = source, SourceFiles = string.Join("|", paths).ToUpperInvariant()
+            });
         }
 
         data.Tree.ImportedComments = matches;
-        data.ExternalFile = Path.GetFullPath(fileName).ToUpperInvariant();
+        data.HasExternalFiles = true;
         data.ExternalCount = entries.Count;
         data.ExternalMatched = matches.Count;
         data.RefreshWarning();

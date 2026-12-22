@@ -135,6 +135,138 @@ public sealed class CommentReviewTests : IDisposable
         Assert.All(data.ExpandedVariables, r => Assert.Empty(r.Comment));
     }
 
+    [Fact]
+    public void MultiTable_MergesUniqueRowsAndRejectsConflictsRegardlessOfOrder()
+    {
+        Import(("Unit.RunBtn[1]", "第一项"), ("Unit.RunBtn[2]", "第二项"), ("Unit.ManulTime", "原值"));
+        var first = Path.Combine(_dir, "first.xlsx");
+        File.Move(Excel, first);
+        Import(("Other.RunBtn[1]", "另一个实例"), ("unit.runbtn[2]", "第二项"), ("Unit.ManulTime", "冲突值"));
+        var data = _parser.ParseMany(Xml, [Excel, first, Excel], []);
+        Assert.Equal(4, data.ExternalCount);
+        Assert.Equal(3, data.MatchedComments.Count);
+        Assert.Contains(data.MatchedComments, n => n.DirectAddress == "%MB102" && n.Comment == "第一项");
+        Assert.Contains(data.MatchedComments, n => n.DirectAddress == "%MB202" && n.Comment == "另一个实例");
+        var conflict = Assert.Single(data.UnmatchedComments);
+        Assert.False(conflict.CanAccept);
+        Assert.Contains("first.xlsx", conflict.Source);
+        Assert.Contains("notes.xlsx", conflict.Source);
+        Assert.Contains("原值", conflict.Comment);
+        Assert.Contains("冲突值", conflict.Comment);
+        var reversed = _parser.ParseMany(Xml, [first, Excel], []);
+        Assert.Equal(data.ExpandedVariables.ToArray(), reversed.ExpandedVariables.ToArray());
+        Assert.Equal(conflict, Assert.Single(reversed.UnmatchedComments));
+        new ExcelExportService().Export(data, Output, new ExportOptions());
+        using var book = new XLWorkbook(Output);
+        Assert.Equal(conflict.Source, book.Worksheet("未匹配注释").Cell("A2").GetString());
+        Assert.Equal("原值", Assert.Single(_parser.Parse(Xml, first).ExpandedVariables, r => r.CalculatedAddress == "%MB100").Comment);
+    }
+
+    [Fact]
+    public void MultiDut_MixesFormatsAndResolvesReferencesAcrossFiles()
+    {
+        Import(("Unit.Child[2].Ready", "就绪"), ("Unit.Child[0].Ready", "越界"));
+        var parent = Path.Combine(_dir, "parent.st");
+        var child = Path.Combine(_dir, "child.xml");
+        File.WriteAllText(parent, "TYPE Zone : STRUCT Child : ARRAY [1..2] OF ChildType; END_STRUCT END_TYPE");
+        File.WriteAllText(child, "<project><dataType name='ChildType'><baseType><struct><variable name='Ready'><type><BOOL/></type></variable></struct></baseType></dataType></project>");
+        var data = _parser.ParseMany(Xml, [Excel], [child, parent, child]);
+        var verified = Assert.Single(data.UnmatchedComments, x => x.DutVerified);
+        Assert.Equal("就绪", verified.Comment);
+        Assert.Equal("BOOL", verified.TargetType);
+        Assert.Empty(verified.Address);
+        Assert.DoesNotContain(_parser.ParseMany(Xml, [Excel], [parent]).UnmatchedComments, x => x.DutVerified);
+        var files = ImportFiles.FromDrop([parent, Excel, child, Xml], null);
+        Assert.Equal(Xml, files.Xml);
+        Assert.Equal(2, files.Duts.Length);
+        Assert.Single(files.Comments);
+    }
+
+    [Fact]
+    public void MultiDut_ConflictsBlockFuzzyMatchingAndPreserveUnrelatedFields()
+    {
+        Import(("Unit.ManualTime", "手动时间"), ("Unit.Ready", "就绪"));
+        var a = Path.Combine(_dir, "a.st");
+        var b = Path.Combine(_dir, "b.dut");
+        File.WriteAllText(a, "TYPE Zone : STRUCT ManualTime : BOOL; Ready : BOOL; END_STRUCT END_TYPE");
+        File.WriteAllText(b, "TYPE Zone : STRUCT ManualTime : INT; Ready : bool; END_STRUCT END_TYPE");
+        var data = _parser.ParseMany(Xml, [Excel], [b, a]);
+        var conflict = Assert.Single(data.DutConflicts);
+        Assert.Contains("a.st", conflict);
+        Assert.Contains("b.dut", conflict);
+        Assert.Equal(conflict, Assert.Single(data.UnmatchedComments, n => !n.DutVerified).Reason);
+        Assert.DoesNotContain(data.UnmatchedComments, n => n.CanAccept);
+        Assert.Equal("就绪", Assert.Single(data.UnmatchedComments, n => n.DutVerified).Comment);
+    }
+
+    [Fact]
+    public void MultiDut_AllowsFilesWithoutStructuresWhenAnotherFileDefinesTypes()
+    {
+        Import(("Unit.ManualTime", "手动时间"));
+        var data = Path.Combine(_dir, "data.dut");
+        var type = Path.Combine(_dir, "type.dut");
+        File.WriteAllText(data, "TYPE Number : INT; END_TYPE");
+        File.WriteAllText(type, "TYPE Zone : STRUCT ManualTime : BOOL; END_STRUCT END_TYPE");
+        var result = _parser.ParseMany(Xml, [Excel], [data, type]);
+        Assert.True(Assert.Single(result.UnmatchedComments).DutVerified);
+        Assert.Contains("data.dut", Assert.Single(result.SkippedDuts));
+    }
+
+    [Fact]
+    public void Drop_AppendRemoveResetAndRejectTwoSources()
+    {
+        var second = Path.Combine(_dir, "other.xml");
+        File.Copy(Xml, second);
+        var a = Path.Combine(_dir, "a.st");
+        var b = Path.Combine(_dir, "b.txt");
+        var files = ImportFiles.FromDrop([Xml, Excel, a], null);
+        var more = ImportFiles.FromDrop([b, Excel, Output, a], files);
+        Assert.Equal(2, more.Comments.Length);
+        Assert.Equal(2, more.Duts.Length);
+        Assert.True(more.Contains(Output));
+        var remaining = more.Remove(Excel).Remove(a);
+        Assert.Equal(Output, Assert.Single(remaining.Comments));
+        Assert.Equal(b, Assert.Single(remaining.Duts));
+        var changed = ImportFiles.FromDrop([second], remaining);
+        Assert.Empty(changed.Comments);
+        Assert.Empty(changed.Duts);
+        Assert.Throws<InvalidDataException>(() => ImportFiles.FromDrop([Xml, second], files));
+    }
+
+    [Fact]
+    public void BrokenAdditionalFile_IdentifiesBadInputAndLeavesPriorDataIntact()
+    {
+        var original = Import(("Unit.RunBtn[1]", "原文"));
+        File.WriteAllText(Output, "bad data");
+        var ex = Assert.Throws<InvalidDataException>(() => _parser.ParseMany(Xml, [Excel, Output], []));
+        Assert.Contains(Output, ex.Message);
+        var bad = Path.Combine(_dir, "bad.st");
+        File.WriteAllText(bad, "invalid");
+        Assert.Contains(bad, Assert.Throws<InvalidDataException>(() => _parser.ParseMany(Xml, [Excel], [bad])).Message);
+        Assert.Equal("原文", Assert.Single(original.MatchedComments).Comment);
+    }
+
+    [Fact]
+    public void ExistingAlias_SurvivesUnrelatedTableButNotConflictingTable()
+    {
+        var first = Path.Combine(_dir, "first.xlsx");
+        Import(("Other.RunBtn[1]", "其他"));
+        File.Move(Excel, first);
+        var original = Import(("Unit.ManualTime", "已确认"));
+        AliasStore.Save(original, original.UnmatchedComments.ToHashSet());
+        try
+        {
+            var data = _parser.ParseMany(Xml, [first, Excel], []);
+            Assert.Single(data.AcceptedComments);
+            Assert.Equal(2, data.MatchedComments.Count);
+            Import(("Unit.ManualTime", "不同注释"));
+            File.Move(Excel, first, true);
+            Import(("Unit.ManualTime", "已确认"));
+            Assert.Empty(_parser.ParseMany(Xml, [first, Excel], []).AcceptedComments);
+        }
+        finally { AliasStore.Save(original, new HashSet<UnmatchedComment>()); }
+    }
+
     public void Dispose()
     {
         foreach (var file in Directory.EnumerateFiles(_dir)) File.Delete(file);

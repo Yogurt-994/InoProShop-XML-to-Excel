@@ -27,7 +27,10 @@ internal sealed record ImportFiles(string Xml, string[] Comments, string[] Duts)
             if (!Supported(path)) throw new InvalidDataException($"不支持的文件格式：{path}");
             switch (Path.GetExtension(path).ToLowerInvariant())
             {
-                case ".xls" or ".xlsx": comments.Add(path); break;
+                case ".xls" or ".xlsx":
+                    if (DutSpreadsheet.LooksLikeDut(path)) duts.Add(path);
+                    else comments.Add(path);
+                    break;
                 case ".xml":
                     using (var reader = XmlReader.Create(path, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null }))
                     {

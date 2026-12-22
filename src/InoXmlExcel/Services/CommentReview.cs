@@ -96,6 +96,16 @@ internal static class CommentReview
             var candidates = buckets[parent + "|" + Index(leaf)];
             var options = candidates.Where(c => c.Row.Depth > 1 && Similar(leaf, c.Row.Path[(c.Row.Path.LastIndexOf('.') + 1)..]))
                 .Take(2).ToArray();
+            if (options.Length == 1 && options[0].Row is { Member: { } field } existing &&
+                data.Tree.DutComments.ContainsKey(field) && existing.Comment == note.Comment)
+            {
+                data.UnmatchedComments.Add(note with
+                {
+                    CandidatePath = existing.Path, Address = existing.Address, TargetType = existing.Type,
+                    Reason = "近似变量已由 DUT 写入相同注释", Action = "原路径不同，保留记录供核查"
+                });
+                continue;
+            }
             if (options.Length != 1 || options[0].Row.Comment != "")
             {
                 data.UnmatchedComments.Add(options.Length == 0 ? note : note with

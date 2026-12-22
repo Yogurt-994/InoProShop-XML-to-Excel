@@ -65,7 +65,8 @@ public sealed record PlcSymbol(
 
 internal sealed record VariableRow(
     string Name, string Path, string Type, string Kind, string Comment, string Address,
-    int Depth, long Descendants, string TypeClass, int Size, int ByteOffset, int BitOffset);
+    int Depth, long Descendants, string TypeClass, int Size, int ByteOffset, int BitOffset,
+    PlcTypeMember? Member = null, string XmlComment = "");
 
 public sealed record ExpandedVariable(
     int Sequence,
@@ -100,6 +101,15 @@ public sealed record UnmatchedComment(string SourcePath, string Comment, string 
     internal static readonly int[] Widths = [32, 50, 44, 17, 48, 23, 18, 38, 50];
 }
 
+internal sealed record DutCheck(string Source, string Structure, string Member, string DataType,
+    string Path, string Address, string DutComment, string XmlComment, string FinalComment, string Status)
+{
+    internal const string SheetName = "DUT 注释核对";
+    internal static readonly string[] Headers = ["来源文件 / 工作表", "结构体", "成员名", "DUT 数据类型", "XML 变量路径", "地址", "DUT 注释", "XML 原注释", "最终注释", "处理结果"];
+    internal static readonly int[] Widths = [30, 24, 30, 26, 46, 18, 64, 64, 64, 26];
+    internal string[] Cells => [Source, Structure, Member, DataType, Path, Address, DutComment, XmlComment, FinalComment, Status];
+}
+
 public sealed class ParseResult
 {
     public required ProjectMetadata Metadata { get; init; }
@@ -117,6 +127,10 @@ public sealed class ParseResult
     public List<UnmatchedComment> UnmatchedComments { get; } = [];
     public List<UnmatchedComment> AcceptedComments { get; } = [];
     internal bool HasExternalFiles { get; set; }
+    internal List<DutCheck> DutChecks { get; } = [];
+    internal string DutSummary => $"DUT 匹配 {DutChecks.Count(r => r.Status is "补充空白" or "覆盖 XML" or "注释一致"):N0} 条，" +
+        $"补充 {DutChecks.Count(r => r.Status == "补充空白"):N0} 条，覆盖 XML {DutChecks.Count(r => r.Status == "覆盖 XML"):N0} 条，" +
+        $"未导出 {DutChecks.Count(r => r.Status == "XML 未导出"):N0} 条。";
     internal List<string> DutConflicts { get; } = [];
     internal List<string> SkippedDuts { get; } = [];
     internal void RefreshWarning()

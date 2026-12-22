@@ -267,6 +267,110 @@ public sealed class CommentReviewTests : IDisposable
         finally { AliasStore.Save(original, new HashSet<UnmatchedComment>()); }
     }
 
+    private string WriteDut(string file, string sheetName, params (string Name, string Type, string Text)[] entries)
+    {
+        using var book = new XLWorkbook();
+        var sheet = book.AddWorksheet(sheetName);
+        string[] columns = ["Name", "DataType", "InitValue", "Attribute", "Comment", "Comment1", "Comment2", "DocuComment"];
+        for (var i = 0; i < columns.Length; i++) sheet.Cell(1, i + 1).Value = columns[i];
+        int row = 2;
+        foreach (var entry in entries)
+        {
+            sheet.Cell(row, 1).Value = entry.Name;
+            sheet.Cell(row, 2).Value = entry.Type;
+            sheet.Cell(row, 5).Value = entry.Text;
+            sheet.Cell(row++, 8).Value = "<GrpComment>重复的其他成员注释</GrpComment>";
+        }
+        var path = Path.Combine(_dir, file);
+        book.SaveAs(path);
+        return path;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SpreadsheetDut_MatchesTypedMembersAndKeepsBothSources(bool legacy)
+    {
+        File.WriteAllText(Xml, File.ReadAllText(Xml).Replace("iecname=\"ManulTime\"", "iecname=\"ManulTime\" comment=\"原注释\""));
+        var file = WriteDut("export.xlsx", "Sheet1", ("Extra", "INT", "未导出"), ("manultime", "bool", "新注释"),
+            ("RunBtn", "ARRAY[1..2] OF BOOL", "按钮组"));
+        var data = _parser.Parse(Xml, dutPath: file);
+        Assert.Equal(4, data.MatchedComments.Count);
+        Assert.Equal(2, data.DutChecks.Count(c => c.Status == "覆盖 XML" && c.XmlComment == "原注释"));
+        Assert.Equal(2, data.DutChecks.Count(c => c.Status == "补充空白"));
+        Assert.Empty(Assert.Single(data.DutChecks, c => c.Status == "XML 未导出").Address);
+        Assert.Equal(2, data.ExpandedVariables.Count(v => v.Comment == "新注释"));
+        Assert.DoesNotContain(data.ExpandedVariables, v => v.Comment == "按钮组" || v.VariablePath.EndsWith("Extra"));
+        new ExcelExportService().Export(data, Output, new ExportOptions(LegacyFormat: legacy));
+        using var book = new XLWorkbook(Output);
+        var audit = book.Worksheet(DutCheck.SheetName);
+        Assert.Equal(6, audit.RowsUsed().Count());
+        Assert.True(audit.AutoFilter.IsEnabled);
+        var record = Assert.Single(audit.RowsUsed(), r => r.Cell(5).GetString() == "GVL.Unit.ManulTime");
+        Assert.Equal("%MB100", record.Cell(6).GetString());
+        Assert.Equal("新注释", record.Cell(7).GetString());
+        Assert.Equal("原注释", record.Cell(8).GetString());
+        Assert.Equal("新注释", record.Cell(9).GetString());
+        Assert.Contains(book.Worksheet(legacy ? "全部符号" : "上位机对接").CellsUsed(), c => c.GetString() == "新注释");
+    }
+
+    [Fact]
+    public void SpreadsheetDut_GlobalPathTakesPrecedenceAndDragDropDistinguishesSheets()
+    {
+        Import(("Unit.ManulTime", "实例专用"));
+        var dut = WriteDut("Zone.xlsx", "Sheet1", ("ManulTime", "BOOL", "类型默认值"));
+        var files = ImportFiles.FromDrop([Xml, dut, Excel], null);
+        Assert.Equal(dut, Assert.Single(files.Duts));
+        Assert.Equal(Excel, Assert.Single(files.Comments));
+        var data = _parser.ParseMany(files.Xml, files.Comments, files.Duts);
+        Assert.Equal(2, data.MatchedComments.Count);
+        Assert.Equal("%MB100", Assert.Single(data.MatchedComments, n => n.Comment == "实例专用").DirectAddress);
+        Assert.Equal("%MB200", Assert.Single(data.MatchedComments, n => n.Comment == "类型默认值").DirectAddress);
+        Assert.Contains("导入 DUT", Assert.Throws<InvalidDataException>(() => _parser.Parse(Xml, dut)).Message);
+        Assert.Contains("DataType", Assert.Throws<InvalidDataException>(() => _parser.Parse(Xml, dutPath: Excel)).Message);
+    }
+
+    [Fact]
+    public void SpreadsheetDut_RejectsAmbiguousSignatureAndDoesNotLeakBetweenTypes()
+    {
+        var xml = File.ReadAllText(Xml);
+        var start = xml.IndexOf("<TypeUserDef", StringComparison.Ordinal);
+        var copy = xml[start..xml.IndexOf("</TypeList>", StringComparison.Ordinal)].Replace("Zone", "OtherType");
+        File.WriteAllText(Xml, xml.Replace("</TypeList>", copy + "</TypeList>")
+            .Replace("name=\"Other\" type=\"T_Zone\"", "name=\"Other\" type=\"T_OtherType\""));
+        var file = WriteDut("test.xlsx", "Sheet1", ("ManulTime", "BOOL", "独立"), ("RunBtn", "ARRAY [1..2] OF BOOL", ""));
+        Assert.Contains("无法唯一确定", Assert.Throws<InvalidDataException>(() => _parser.Parse(Xml, dutPath: file)).Message);
+        var named = WriteDut("named.xlsx", "Zone", ("ManulTime", "BOOL", "独立"), ("RunBtn", "ARRAY [1..2] OF BOOL", ""));
+        var data = _parser.Parse(Xml, dutPath: named);
+        Assert.Equal("GVL.Unit.ManulTime", Assert.Single(data.MatchedComments).FullPath);
+        Assert.All(data.ExpandedVariables.Where(r => r.SourceSymbol.EndsWith("Other")), r => Assert.Empty(r.Comment));
+    }
+
+    [Fact]
+    public void SpreadsheetDut_ConflictsAndTypeMismatchesNeverOverwriteXml()
+    {
+        var a = WriteDut("a.xlsx", "Zone", ("ManulTime", "BOOL", "A"), ("RunBtn", "INT", "类型错误"));
+        var b = WriteDut("b.xlsx", "Zone", ("ManulTime", "BOOL", "B"));
+        var data = _parser.ParseMany(Xml, [], [b, a]);
+        Assert.Empty(data.MatchedComments);
+        Assert.Equal(2, data.DutConflicts.Count);
+        Assert.All(data.DutChecks, c => Assert.Equal("定义或注释冲突", c.Status));
+        Assert.All(data.ExpandedVariables, v => Assert.Empty(v.Comment));
+    }
+
+    [Fact]
+    public void SpreadsheetDut_HandlesNestedStructuresAndPreservesArrayIndices()
+    {
+        File.WriteAllText(Xml, File.ReadAllText(Xml).Replace("</TypeList>", """
+            <TypeArray name="Zones" basetype="T_Zone" iecname="ARRAY [3..4] OF Zone" size="8"><ArrayDim minrange="3" maxrange="4"/></TypeArray>
+            </TypeList>
+            """).Replace("name=\"Other\" type=\"T_Zone\"", "name=\"Other\" type=\"Zones\""));
+        var file = WriteDut("dut.xlsx", "Zone", ("ManulTime", "BOOL", "成员"));
+        var data = _parser.Parse(Xml, dutPath: file);
+        Assert.Equal(3, data.MatchedComments.Count);
+        Assert.Contains(data.DutChecks, c => c.Path == "GVL.Other[4].ManulTime" && c.Address == "%MB204");
+    }
+
     public void Dispose()
     {
         foreach (var file in Directory.EnumerateFiles(_dir)) File.Delete(file);

@@ -6,7 +6,7 @@ using InoXmlExcel.Models;
 
 namespace InoXmlExcel.Services;
 
-// Supplementary type information only. Layout and addresses always come from Symbolconfiguration.
+// Structure declarations may supply comments. Layout and addresses always come from Symbolconfiguration.
 internal sealed class DutCatalog
 {
     private readonly Dictionary<string, Dictionary<string, string>> _types = new(StringComparer.OrdinalIgnoreCase);
@@ -22,15 +22,90 @@ internal sealed class DutCatalog
         foreach (var type in data.Types)
             foreach (var member in type.Members)
                 catalog.Add(type.IecName, member.Name, typeNames.GetValueOrDefault(member.TypeName, ""), data.Metadata.SourceFile);
+        var entries = new List<DutEntry>();
         ImportFiles.ReadEach(paths, path =>
         {
-            if (catalog.Read(path) == 0)
+            if (DutSpreadsheet.IsExcel(path))
+            {
+                var sheets = DutSpreadsheet.Read(path).ToArray();
+                if (sheets.Length == 0) throw new InvalidDataException("DUT 工作表没有有效的成员名称和数据类型。");
+                foreach (var sheet in sheets)
+                {
+                    var type = DutSpreadsheet.Identify(sheet, path, data, typeNames);
+                    foreach (var field in sheet.Fields)
+                    {
+                        catalog.Add(type.IecName, field.Name, field.Type, path);
+                        entries.Add(new(sheet.Source, type, field));
+                    }
+                }
+            }
+            else if (catalog.Read(path) == 0)
                 data.SkippedDuts.Add($"已跳过不含结构体成员的 {Path.GetFileName(path)}。");
         });
+        if (entries.Count > 0) catalog.ApplyComments(data, entries);
         data.Warnings.AddRange(data.SkippedDuts);
         data.DutConflicts.AddRange(catalog._conflicts.Values);
         data.Warnings.AddRange(data.DutConflicts);
         return catalog;
+    }
+
+    private sealed record DutEntry(string Source, PlcTypeDefinition Type, DutSpreadsheet.Field Field);
+
+    private void ApplyComments(ParseResult data, List<DutEntry> entries)
+    {
+        // Bind by the actual XML declaration, so identical names in unrelated structures never match.
+        var bound = new Dictionary<PlcTypeMember, DutEntry>(ReferenceEqualityComparer.Instance);
+        var unbound = new List<DutCheck>();
+        foreach (var group in entries.GroupBy(x => x.Type.IecName + "." + x.Field.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            var first = group.First();
+            var members = first.Type.Members.Where(m => string.Equals(m.Name, first.Field.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var texts = group.Select(x => x.Field.Comment).Where(c => c.Length != 0).Distinct().ToArray();
+            var source = string.Join("、", group.Select(x => x.Source).Distinct());
+            if (texts.Length > 1) _conflicts.TryAdd(group.Key, $"{group.Key} 在 {source} 中的 DUT 注释不同，已跳过。");
+            if (members.Length > 1) _conflicts.TryAdd(group.Key, $"XML 中 {group.Key} 成员定义不唯一，已跳过。");
+            if (members.Length == 1 && !data.Types.Any(t => t.Name == members[0].TypeName && DutSpreadsheet.SameType(t.IecName, first.Field.Type)))
+                _conflicts.TryAdd(group.Key, $"无法验证 {group.Key} 的 XML 数据类型，已跳过。");
+            if (_conflicts.ContainsKey(group.Key) || members.Length == 0)
+            {
+                foreach (var item in group.Distinct())
+                    unbound.Add(new(item.Source, item.Type.IecName, item.Field.Name, item.Field.Type,
+                        "", "", item.Field.Comment, "", "", _conflicts.ContainsKey(group.Key) ? "定义或注释冲突" : "XML 未导出"));
+                continue;
+            }
+            var member = members[0];
+            var text = texts.SingleOrDefault() ?? "";
+            bound[member] = first with { Source = source, Field = first.Field with { Comment = text } };
+            if (text.Length > 0) data.Tree.DutComments.Add(member, text);
+        }
+        if (bound.Count == 0)
+        {
+            data.DutChecks.AddRange(unbound);
+            return;
+        }
+        var seen = new HashSet<PlcTypeMember>(ReferenceEqualityComparer.Instance);
+        foreach (var symbol in data.Symbols)
+        foreach (var row in data.Tree.Rows(symbol))
+        {
+            if (row.Member == null || !bound.TryGetValue(row.Member, out var entry)) continue;
+            seen.Add(row.Member);
+            var field = entry.Field;
+            var external = data.Tree.ImportedComments.ContainsKey(row.Path);
+            var status = field.Comment.Length == 0 ? "DUT 注释为空" : external ? "采用全局变量表" :
+                row.XmlComment.Length == 0 ? "补充空白" : row.XmlComment == field.Comment ? "注释一致" : "覆盖 XML";
+            data.DutChecks.Add(new(entry.Source, entry.Type.IecName, field.Name, field.Type,
+                row.Path, row.Address, field.Comment, row.XmlComment, row.Comment, status));
+            if (external || field.Comment.Length == 0) continue;
+            data.MatchedComments.Add(symbol with
+            {
+                Name = row.Name, FullPath = row.Path, IecType = row.Type, Comment = row.Comment,
+                DirectAddress = row.Address, HasMapping = row.Address.Length > 0
+            });
+        }
+        foreach (var (member, entry) in bound)
+            if (!seen.Contains(member)) data.DutChecks.Add(new(entry.Source, entry.Type.IecName, entry.Field.Name,
+                entry.Field.Type, "", "", entry.Field.Comment, member.Comment, "", "XML 未导出"));
+        data.DutChecks.AddRange(unbound);
     }
 
     private int Read(string path)
@@ -80,7 +155,7 @@ internal sealed class DutCatalog
         if (!_types.TryGetValue(type, out var fields)) _types[type] = fields = new(StringComparer.OrdinalIgnoreCase);
         var key = type + "." + member;
         if (fields.TryAdd(member, value)) _sources[key] = source;
-        else if (!_conflicts.ContainsKey(key) && !string.Equals(fields[member].Replace(" ", ""), value.Replace(" ", ""), StringComparison.OrdinalIgnoreCase))
+        else if (!_conflicts.ContainsKey(key) && !DutSpreadsheet.SameType(fields[member], value))
         {
             var first = _sources[key];
             var sameName = string.Equals(Path.GetFileName(first), Path.GetFileName(source), StringComparison.OrdinalIgnoreCase);

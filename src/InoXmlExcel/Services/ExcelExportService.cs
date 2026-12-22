@@ -46,14 +46,19 @@ public sealed class ExcelExportService
             AddExpandedSheet(workbook, data.ExpandedVariables, options.CollapseLargeGroups);
 
         AddTypeSheet(workbook, data.Types);
-        AddMemberSheet(workbook, data.Types.SelectMany(x => x.Members));
+        AddMemberSheet(workbook, data.Types.SelectMany(x => x.Members).Select(m =>
+            data.Tree.DutComments.TryGetValue(m, out var text) ? m with { Comment = text } : m));
 
         if (options.CreateGroupSheets)
             AddGroupSheets(workbook, data.Symbols);
         if (data.Warnings.Count > 0)
             AddWarnings(workbook, data);
         if (data.UnmatchedComments.Count > 0)
-            AddUnmatchedComments(workbook, data.UnmatchedComments);
+            AddReport(workbook, "未匹配注释", UnmatchedComment.Headers, UnmatchedComment.Widths,
+                data.UnmatchedComments.Select(c => c.Cells));
+        if (data.DutChecks.Count > 0)
+            AddReport(workbook, DutCheck.SheetName, DutCheck.Headers, DutCheck.Widths,
+                data.DutChecks.Select(c => c.Cells));
 
         workbook.Worksheet("导出摘要").SetTabActive();
         workbook.SaveAs(fullPath, validate: true, evaluateFormulae: false);
@@ -615,19 +620,19 @@ public sealed class ExcelExportService
         SetWidths(ws, [8, 100]);
     }
 
-    private static void AddUnmatchedComments(XLWorkbook workbook, IReadOnlyList<UnmatchedComment> comments)
+    private static void AddReport(XLWorkbook workbook, string title, string[] headers, int[] widths, IEnumerable<string[]> rows)
     {
-        var ws = workbook.Worksheets.Add("未匹配注释");
-        WriteHeaders(ws, UnmatchedComment.Headers);
-        for (var i = 0; i < comments.Count; i++)
+        var ws = workbook.Worksheets.Add(title);
+        WriteHeaders(ws, headers);
+        int row = 1;
+        foreach (var cells in rows)
         {
-            var cells = comments[i].Cells;
-            for (var j = 0; j < cells.Length; j++) ws.Cell(i + 2, j + 1).Value = cells[j];
+            row++;
+            for (var j = 0; j < cells.Length; j++) ws.Cell(row, j + 1).Value = cells[j];
         }
-        var count = UnmatchedComment.Headers.Length;
-        ws.Range(1, 1, 1, count).Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E78");
-        ws.Range(1, 1, comments.Count + 1, count).SetAutoFilter();
-        SetWidths(ws, UnmatchedComment.Widths.Select(w => (double)w).ToArray());
+        ws.Range(1, 1, 1, headers.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E78");
+        ws.Range(1, 1, row, headers.Length).SetAutoFilter();
+        SetWidths(ws, widths.Select(w => (double)w).ToArray());
     }
 
     private static void WriteHeaders(IXLWorksheet ws, IReadOnlyList<string> headers)

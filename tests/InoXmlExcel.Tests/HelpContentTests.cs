@@ -23,6 +23,7 @@ public class HelpContentTests
         Assert.Contains("F1", topics["使用步骤"]);
         Assert.Contains("完整路径", topics["注释匹配"]);
         Assert.Contains("DUT", topics["多文件导入"]);
+        Assert.Contains("DataType", topics["Excel 结构体注释"]);
         Assert.Contains("撤销", topics["审阅未匹配注释"]);
         Assert.Contains("%MW102", topics["地址计算"]);
         Assert.Contains("折叠", topics["可选设置"]);

@@ -61,7 +61,7 @@ public partial class MainWindow : Window
         {
             Title = comments ? "添加全局变量注释表（可多选）" : "添加同一工程的 DUT 定义（可多选）",
             InitialDirectory = Path.GetDirectoryName(_files.Xml),
-            Filter = comments ? "Excel 注释表 (*.xls;*.xlsx)|*.xls;*.xlsx" : "ST 文本或 PLCopen XML|*.st;*.txt;*.dut;*.xml",
+            Filter = comments ? "Excel 注释表 (*.xls;*.xlsx)|*.xls;*.xlsx" : "DUT 结构体表、ST 或 PLCopen XML|*.xls;*.xlsx;*.st;*.txt;*.dut;*.xml|Excel 结构体表|*.xls;*.xlsx",
             Multiselect = true
         };
         if (dialog.ShowDialog(this) == true)
@@ -208,11 +208,13 @@ public partial class MainWindow : Window
         UnmatchedButton.Visibility = pending + accepted > 0 ? Visibility.Visible : Visibility.Collapsed;
         UnmatchedButton.Content = $"未匹配注释 {pending:N0}  ·  已确认 {accepted:N0}";
         MatchedOnlyCheck.IsEnabled = data.MatchedComments.Count > 0;
-        MatchPanel.Visibility = _files?.Comments.Length > 0 || accepted > 0 ? Visibility.Visible : Visibility.Collapsed;
-        MatchSummary.Text = _files?.Comments.Length > 0 ? data.CommentSummary : $"已确认 {accepted:N0} 条 XML 别名";
+        MatchPanel.Visibility = _files?.Comments.Length > 0 || accepted > 0 || data.DutChecks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        MatchSummary.Text = _files?.Comments.Length > 0 ? data.CommentSummary : data.DutChecks.Count > 0
+            ? $"DUT 结构体：{string.Join("、", data.DutChecks.Select(d => d.Structure).Distinct())}" : $"已确认 {accepted:N0} 条 XML 别名";
         CommentNotice.Text = data.CommentWarning;
         if (!data.HasComments) CommentNotice.Text += "源文件缺少变量注释，可导入注释表，否则注释列留空。";
-        if (_files?.Duts.Length > 0) CommentNotice.Text += $"DUT 核对到 {data.UnmatchedComments.Count(n => n.DutVerified)} 条未导出成员注释。";
+        if (data.DutChecks.Count > 0) CommentNotice.Text += data.DutSummary + "详见“DUT 注释核对”表。";
+        else if (_files?.Duts.Length > 0) CommentNotice.Text += $"DUT 核对到 {data.UnmatchedComments.Count(n => n.DutVerified)} 条未导出成员注释。";
         if (data.DutConflicts.Count > 0) CommentNotice.Text += $"有 {data.DutConflicts.Count} 个 DUT 成员定义冲突，悬停查看详情。";
         if (data.SkippedDuts.Count > 0) CommentNotice.Text += $"已跳过 {data.SkippedDuts.Count} 份无结构体成员的 DUT，悬停查看详情。";
         CommentNotice.ToolTip = data.DutConflicts.Count + data.SkippedDuts.Count == 0 ? null :

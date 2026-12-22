@@ -1,7 +1,7 @@
 <Window x:Class="InoXmlExcel.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="PLC XML 转 Excel v1.3.5" Icon="Assets/InoXmlExcel.ico" Width="1240" Height="800" MinWidth="980" MinHeight="640"
+        Title="PLC XML 转 Excel v1.3.6" Icon="Assets/InoXmlExcel.ico" Width="1240" Height="800" MinWidth="980" MinHeight="640"
         WindowStartupLocation="CenterScreen" AllowDrop="True" Drop="Window_Drop" DragOver="Window_DragOver">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="27" ResizeBorderThickness="5" GlassFrameThickness="0"
@@ -108,7 +108,7 @@
                 <Image Source="Assets/InoXmlExcel.png" Width="44" Height="44" HorizontalAlignment="Left" RenderOptions.BitmapScalingMode="HighQuality" />
                 <StackPanel VerticalAlignment="Center" Margin="56,0,0,0">
                     <TextBlock Text="PLC XML 转 Excel" Foreground="White" FontSize="21" FontWeight="SemiBold" />
-                    <TextBlock Text="InoProShop 符号配置转换工具  ·  v1.3.5" Foreground="#C9DDD4" FontSize="12" Margin="0,3,0,0" />
+                    <TextBlock Text="InoProShop 符号配置转换工具  ·  v1.3.6" Foreground="#C9DDD4" FontSize="12" Margin="0,3,0,0" />
                 </StackPanel>
                 <TextBlock Grid.Column="1" Text="InoProShop  /  Symbolconfiguration" Foreground="#B7CDC2" VerticalAlignment="Center" FontSize="12" />
             </Grid>
@@ -145,7 +145,7 @@
                         </ScrollViewer>
                         <DockPanel Margin="0,10,0,0">
                             <Button x:Name="ClearDutButton" DockPanel.Dock="Right" Visibility="Collapsed" Margin="6,0,0,0" Padding="9,8" Style="{StaticResource SecondaryButton}" Click="ClearDut_Click" Content="清空"/>
-                            <Button x:Name="DutButton" IsEnabled="False" Style="{StaticResource SecondaryButton}" Click="ChooseDut_Click" Content="导入 DUT（多选）" ToolTip="核对结构体定义和数组范围，地址以符号 XML 为准"/>
+                            <Button x:Name="DutButton" IsEnabled="False" Style="{StaticResource SecondaryButton}" Click="ChooseDut_Click" Content="导入 DUT（多选）" ToolTip="支持 Excel 结构体表、ST 与 PLCopen XML。DUT 非空注释优先于 XML，地址以符号 XML 为准"/>
                         </DockPanel>
                         <ScrollViewer MaxHeight="105" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <ItemsControl x:Name="DutFiles" ItemTemplate="{StaticResource FileRow}"/>

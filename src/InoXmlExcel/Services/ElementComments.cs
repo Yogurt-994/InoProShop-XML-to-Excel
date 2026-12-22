@@ -16,6 +16,8 @@ internal static class ElementComments
 
     private static void Read(string path, Dictionary<string, Entry> entries)
     {
+        if (DutSpreadsheet.LooksLikeDut(path))
+            throw new InvalidDataException("检测到结构体成员表，请使用“导入 DUT”或 --dut 导入。");
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using var reader = ExcelReaderFactory.CreateReader(file);

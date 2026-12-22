@@ -11,6 +11,8 @@ internal sealed class VariableTree(IReadOnlyDictionary<string, PlcTypeDefinition
     private readonly HashSet<string> _unknownAddresses = [];
     internal Dictionary<string, string> ImportedComments { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    internal Dictionary<PlcTypeMember, string> DutComments { get; } = new(ReferenceEqualityComparer.Instance);
+
     private static bool IsArray(PlcTypeDefinition t) =>
         t.Kind == "TypeArray" && t.BaseType != null && t.Dimensions.Count > 0;
 
@@ -86,7 +88,8 @@ internal sealed class VariableTree(IReadOnlyDictionary<string, PlcTypeDefinition
 
     private IEnumerable<VariableRow> Walk(string typeName, string name, string path, string comment,
         IReadOnlyDictionary<string, string>? indexed, string address, int bytes, int bits, int depth,
-        HashSet<string> stack, GroupComment? grouped, Dictionary<string, string>? pending, GroupComment? declaration)
+        HashSet<string> stack, GroupComment? grouped, Dictionary<string, string>? pending, GroupComment? declaration,
+        PlcTypeMember? field = null)
     {
         types.TryGetValue(typeName, out var type);
         if (pending != null)
@@ -112,9 +115,11 @@ internal sealed class VariableTree(IReadOnlyDictionary<string, PlcTypeDefinition
             iec = typeName.StartsWith("T_", StringComparison.Ordinal) ? typeName[2..] : typeName;
         if (comment.Length == 0) comment = type?.Comment ?? "";
         if (depth > 1 && grouped is { Text.Length: > 0 }) comment = grouped.Text;
+        var xmlComment = comment;
+        if (field != null && DutComments.TryGetValue(field, out var dut)) comment = dut;
         if (ImportedComments.TryGetValue(path, out var imported)) comment = imported;
         yield return new(name, path, iec, Kind(type), comment, finalAddress, depth, descendants,
-            type?.TypeClass ?? "Unknown", type?.Size ?? 0, bytes, bits);
+            type?.TypeClass ?? "Unknown", type?.Size ?? 0, bytes, bits, field, xmlComment);
 
         if (descendants == 0 || type == null) yield break;
         stack.Add(typeName);
@@ -157,7 +162,7 @@ internal sealed class VariableTree(IReadOnlyDictionary<string, PlcTypeDefinition
                              member.Comment, member.IndexComments, own ? member.DirectAddress : address,
                              offsetBytes, offsetBits % 8, depth + 1, stack,
                              grouped?.Child(member.Name) ?? type.Grouped?.Child(member.Name) ?? member.Grouped,
-                             pending, member.Grouped))
+                             pending, member.Grouped, member))
                     yield return row;
             }
         }

@@ -32,6 +32,11 @@ public partial class App : Application
                 {
                     var lines = new List<string>();
                     if (comments.Count > 0) lines.Add(parsed.CommentSummary);
+                    if (parsed.DutChecks.Count > 0)
+                    {
+                        lines.Add("DUT 结构体：" + string.Join("、", parsed.DutChecks.Select(d => d.Structure).Distinct()));
+                        lines.Add(parsed.DutSummary);
+                    }
                     lines.Add($"未匹配 {parsed.UnmatchedComments.Count} 条，其中待确认 {parsed.UnmatchedComments.Count(n => n.CanAccept)} 条，DUT 已核对 {parsed.UnmatchedComments.Count(n => n.DutVerified)} 条。已确认 {parsed.AcceptedComments.Count} 条。");
                     File.WriteAllLines(reportPath, lines.Concat(parsed.Warnings));
                 }

@@ -86,22 +86,27 @@ internal static class InterfaceWorkbook
                 if (options.CreateGroupSheets)
                     foreach (var group in symbols.GroupBy(x => x.Group)) Write("组_" + group.Key, group);
                 if (data.UnmatchedComments.Count > 0)
-                    WriteUnmatched(book, sheets, data.UnmatchedComments, used);
+                    WriteReport(book, sheets, used, "未匹配注释", UnmatchedComment.Headers, UnmatchedComment.Widths,
+                        data.UnmatchedComments.Select(c => c.Cells));
+                for (int start = 0; start < data.DutChecks.Count; start += MaxRows - 1)
+                    WriteReport(book, sheets, used, DutCheck.SheetName, DutCheck.Headers, DutCheck.Widths,
+                        data.DutChecks.Skip(start).Take(MaxRows - 1).Select(c => c.Cells));
             }
             File.Move(temp, path, overwrite: true);
         }
         finally { File.Delete(temp); }
     }
 
-    private static void WriteUnmatched(
-        WorkbookPart book, Sheets sheets, IReadOnlyList<UnmatchedComment> comments, ISet<string> used)
+    private static void WriteReport(
+        WorkbookPart book, Sheets sheets, ISet<string> used, string title, string[] headers, int[] widths,
+        IEnumerable<string[]> rows)
     {
         var part = book.AddNewPart<WorksheetPart>();
         sheets.Append(new DocumentFormat.OpenXml.Spreadsheet.Sheet
         {
             Id = book.GetIdOfPart(part),
             SheetId = (uint)sheets.ChildElements.Count + 1,
-            Name = ExcelExportService.UniqueSheetName("未匹配注释", used)
+            Name = ExcelExportService.UniqueSheetName(title, used)
         });
         using var xml = XmlWriter.Create(part.GetStream(FileMode.Create, FileAccess.Write),
             new XmlWriterSettings { Encoding = new UTF8Encoding(false), CloseOutput = true });
@@ -120,29 +125,29 @@ internal static class InterfaceWorkbook
         xml.WriteEndElement();
         xml.WriteEndElement();
         xml.WriteStartElement("cols");
-        for (var i = 0; i < UnmatchedComment.Headers.Length; i++)
+        for (var i = 0; i < headers.Length; i++)
         {
             xml.WriteStartElement("col");
             xml.WriteAttributeString("min", (i + 1).ToString(CultureInfo.InvariantCulture));
             xml.WriteAttributeString("max", (i + 1).ToString(CultureInfo.InvariantCulture));
-            xml.WriteAttributeString("width", UnmatchedComment.Widths[i].ToString(CultureInfo.InvariantCulture));
+            xml.WriteAttributeString("width", widths[i].ToString(CultureInfo.InvariantCulture));
             xml.WriteAttributeString("customWidth", "1");
             xml.WriteEndElement();
         }
         xml.WriteEndElement();
         xml.WriteStartElement("sheetData");
-        WriteUnmatchedRow(xml, 1, UnmatchedComment.Headers, true);
-        for (var i = 0; i < comments.Count; i++)
-            WriteUnmatchedRow(xml, i + 2, comments[i].Cells, false);
+        WriteReportRow(xml, 1, headers, true);
+        int row = 1;
+        foreach (var cells in rows) WriteReportRow(xml, ++row, cells, false);
         xml.WriteEndElement();
         xml.WriteStartElement("autoFilter");
-        xml.WriteAttributeString("ref", $"A1:{(char)('A' + UnmatchedComment.Headers.Length - 1)}{comments.Count + 1}");
+        xml.WriteAttributeString("ref", $"A1:{(char)('A' + headers.Length - 1)}{row}");
         xml.WriteEndElement();
         xml.WriteEndElement();
         xml.WriteEndDocument();
     }
 
-    private static void WriteUnmatchedRow(XmlWriter xml, int row, IReadOnlyList<string> cells, bool header)
+    private static void WriteReportRow(XmlWriter xml, int row, IReadOnlyList<string> cells, bool header)
     {
         xml.WriteStartElement("row");
         xml.WriteAttributeString("r", row.ToString(CultureInfo.InvariantCulture));

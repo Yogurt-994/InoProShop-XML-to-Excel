@@ -318,6 +318,102 @@ public sealed class InoSymbolParserTests
         }
     }
 
+    [Fact]
+    public void GroupedComments_UseMemberKeysAndSparsePositionsWithoutLeakingBetweenInstances()
+    {
+        var xml = CreateSampleXml();
+        var comments = Path.ChangeExtension(xml, ".comments.xlsx");
+        var output = Path.ChangeExtension(xml, ".xlsx");
+        try
+        {
+            File.WriteAllText(xml, File.ReadAllText(xml).Replace("<Node name=\"G01_配方\">", """
+                <Node name="G01_配方">
+                  <Node name="装置" type="T_设备" directaddress="%MB10">
+                    <Comment>&lt;GrpComment&gt;
+                      &lt;GrpComment_1&gt;其他分组&lt;Sub/&gt;{k:["状态"],s:{0:"不要混用"}}&lt;/GrpComment_1&gt;
+                      &lt;GrpComment_zh-cn&gt;设备控制&lt;Sub/&gt;{k:["未导出","[[0,2]]","设定值","3","4","5","6","7","8","9","状态"],
+                        s:{0:"不应错位",a:{v:"接收信号",t:"1",s:[1,"状态,1: \"正常\"","故障"]},2:"设定速度"}}&lt;/GrpComment_zh-cn&gt;
+                    &lt;/GrpComment&gt;</Comment>
+                    <Comment>设备控制</Comment>
+                  </Node>
+                """));
+            WriteComments(comments, ("装置.状态[2]", "外部注释"), ("装置.状态[1]", ""));
+            var result = new InoSymbolParser().Parse(xml, comments);
+            Assert.Empty(result.Warnings);
+            Assert.Equal("设备控制", result.Symbols[0].Comment);
+            Assert.Contains(result.ExpandedVariables, x => x.VariablePath.EndsWith("装置.状态[0]") && x.Comment == "");
+            new ExcelExportService().Export(result, output, new ExportOptions());
+            using var book = new XLWorkbook(output);
+            var rows = book.Worksheet(1).RowsUsed().Skip(2)
+                .ToDictionary(r => r.Cell(5).GetString(), r => r.Cell(4).GetString());
+            Assert.Equal("设定速度", rows["G01_配方.装置.设定值"]);
+            Assert.Equal("接收信号", rows["G01_配方.装置.状态"]);
+            Assert.Empty(rows["G01_配方.装置.状态[0]"]);
+            Assert.Equal("状态,1: \"正常\"", rows["G01_配方.装置.状态[1]"]);
+            Assert.Equal("外部注释", rows["G01_配方.装置.状态[2]"]);
+            Assert.Empty(rows["G01_配方.设备1.状态[1]"]);
+        }
+        finally
+        {
+            File.Delete(xml);
+            File.Delete(comments);
+            File.Delete(output);
+        }
+    }
+
+    [Fact]
+    public void GroupedComments_HandleNestedArraysAndNonzeroBounds()
+    {
+        var xml = CreateSampleXml();
+        try
+        {
+            File.WriteAllText(xml, File.ReadAllText(xml)
+                .Replace("</TypeList>", """
+                    <TypeArray name="T_单元" size="20" typeclass="Array" basetype="T_设备">
+                      <ArrayDim minrange="1" maxrange="2" />
+                      <ArrayDim minrange="-1" maxrange="0" />
+                    </TypeArray></TypeList>
+                    """)
+                .Replace("<Node name=\"G01_配方\">", """
+                    <Node name="G01_配方">
+                      <Node name="单元" type="T_单元">
+                        <Comment><![CDATA[<GrpComment><GrpComment_zh-cn><Sub/>{k:["[[1,2],[-1,0]]","状态","[[0,2]]"],t:"0",
+                          s:[2,{v:"二号",s:{1:{t:"2",s:["正向",1,"反向"]}}}]}</GrpComment_zh-cn></GrpComment>]]></Comment>
+                        <Comment>单元表</Comment>
+                      </Node>
+                    """));
+            var result = new InoSymbolParser().Parse(xml);
+            Assert.Empty(result.Warnings);
+            Assert.Equal("单元表", result.Symbols[0].Comment);
+            var values = result.ExpandedVariables.Where(x => x.SourceSymbol.EndsWith(".单元") && x.Comment.Length > 0).ToList();
+            Assert.Equal(2, values.Count);
+            Assert.EndsWith("单元[2,-1].状态[0]", values[0].VariablePath);
+            Assert.Equal("正向", values[0].Comment);
+            Assert.EndsWith("单元[2,-1].状态[2]", values[1].VariablePath);
+            Assert.Equal("反向", values[1].Comment);
+        }
+        finally { File.Delete(xml); }
+    }
+
+    [Fact]
+    public void GroupedComments_BrokenPayloadFallsBackToPlainText()
+    {
+        var xml = CreateSampleXml();
+        try
+        {
+            File.WriteAllText(xml, File.ReadAllText(xml).Replace("access=\"ReadOnly\" />", """
+                access="ReadOnly">
+                  <Comment><![CDATA[<GrpComment><GrpComment_zh-cn><Sub/>{k:["损坏"</GrpComment_zh-cn></GrpComment>]]></Comment>
+                  <Comment>可用</Comment>
+                </Node>
+                """));
+            var result = new InoSymbolParser().Parse(xml);
+            Assert.Equal("可用", result.Symbols.Last().Comment);
+            Assert.Contains("就绪", Assert.Single(result.Warnings));
+        }
+        finally { File.Delete(xml); }
+    }
+
     private static string CreateSampleXml()
     {
         var path = Path.Combine(Path.GetTempPath(), $"ino-sample-{Guid.NewGuid():N}.xml");

@@ -20,6 +20,7 @@ public sealed class PlcTypeDefinition
     public required int Size { get; init; }
     public int NativeSize { get; init; }
     public string Comment { get; init; } = "";
+    internal GroupComment? Grouped { get; init; }
     public IReadOnlyDictionary<string, string>? IndexComments { get; init; }
     public string? BaseType { get; init; }
     public string? PouClass { get; init; }
@@ -38,7 +39,10 @@ public sealed record PlcTypeMember(
     string VariableType,
     string Comment = "",
     string DirectAddress = "",
-    IReadOnlyDictionary<string, string>? IndexComments = null);
+    IReadOnlyDictionary<string, string>? IndexComments = null)
+{
+    internal GroupComment? Grouped { get; init; }
+}
 
 public sealed record PlcSymbol(
     int Sequence,
@@ -54,7 +58,10 @@ public sealed record PlcSymbol(
     string DirectAddress,
     bool HasMapping,
     string Comment,
-    IReadOnlyDictionary<string, string>? IndexComments = null);
+    IReadOnlyDictionary<string, string>? IndexComments = null)
+{
+    internal GroupComment? Grouped { get; init; }
+}
 
 internal sealed record VariableRow(
     string Name, string Path, string Type, string Kind, string Comment, string Address,

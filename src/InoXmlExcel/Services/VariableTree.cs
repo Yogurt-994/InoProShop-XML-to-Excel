@@ -82,12 +82,12 @@ internal sealed class VariableTree(IReadOnlyDictionary<string, PlcTypeDefinition
     internal IEnumerable<VariableRow> Rows(PlcSymbol symbol)
     {
         return Walk(symbol.TypeName, symbol.Name, DisplayPath(symbol), symbol.Comment, symbol.IndexComments,
-            symbol.DirectAddress, 0, 0, 1, []);
+            symbol.DirectAddress, 0, 0, 1, [], symbol.Grouped);
     }
 
     private IEnumerable<VariableRow> Walk(string typeName, string name, string path, string comment,
         IReadOnlyDictionary<string, string>? indexed, string address, int bytes, int bits, int depth,
-        HashSet<string> stack)
+        HashSet<string> stack, GroupComment? grouped)
     {
         types.TryGetValue(typeName, out var type);
         var expand = type != null && depth <= 64 && !stack.Contains(typeName);
@@ -99,6 +99,7 @@ internal sealed class VariableTree(IReadOnlyDictionary<string, PlcTypeDefinition
         if (string.IsNullOrEmpty(iec))
             iec = typeName.StartsWith("T_", StringComparison.Ordinal) ? typeName[2..] : typeName;
         if (comment.Length == 0) comment = type?.Comment ?? "";
+        if (depth > 1 && grouped is { Text.Length: > 0 }) comment = grouped.Text;
         if (ImportedComments.TryGetValue(path, out var imported)) comment = imported;
         yield return new(name, path, iec, Kind(type), comment, finalAddress, depth, descendants,
             type?.TypeClass ?? "Unknown", type?.Size ?? 0, bytes, bits);
@@ -122,7 +123,8 @@ internal sealed class VariableTree(IReadOnlyDictionary<string, PlcTypeDefinition
                     location = "";
                 }
                 foreach (var row in Walk(type.BaseType!, name + suffix, path + suffix, elementComment,
-                             null, location, checked((int)(bytes + i * stride)), bits, depth + 1, stack))
+                             null, location, checked((int)(bytes + i * stride)), bits, depth + 1, stack,
+                             grouped?.Child(suffix) ?? type.Grouped?.Child(suffix)))
                     yield return row;
 
                 for (var j = indices.Length - 1; j >= 0; j--)
@@ -141,7 +143,8 @@ internal sealed class VariableTree(IReadOnlyDictionary<string, PlcTypeDefinition
                 var offsetBytes = own ? 0 : checked(bytes + member.ByteOffset + offsetBits / 8);
                 foreach (var row in Walk(member.TypeName, member.Name, path + "." + member.Name,
                              member.Comment, member.IndexComments, own ? member.DirectAddress : address,
-                             offsetBytes, offsetBits % 8, depth + 1, stack))
+                             offsetBytes, offsetBits % 8, depth + 1, stack,
+                             grouped?.Child(member.Name) ?? type.Grouped?.Child(member.Name) ?? member.Grouped))
                     yield return row;
             }
         }
@@ -159,7 +162,7 @@ internal sealed class VariableTree(IReadOnlyDictionary<string, PlcTypeDefinition
                 ? symbol.FullPath[.."Application.".Length] : "";
             yield return new(++sequence, symbol.Group, symbol.Category, symbol.FullPath, prefix + row.Path,
                 row.Type, row.TypeClass, row.Size, symbol.Access, symbol.DirectAddress, row.ByteOffset,
-                row.BitOffset, row.Address, row.Comment.Length == 0 && !ImportedComments.ContainsKey(DisplayPath(symbol))
+                row.BitOffset, row.Address, row.Comment.Length == 0 && symbol.Grouped == null && !ImportedComments.ContainsKey(DisplayPath(symbol))
                     ? symbol.Comment : row.Comment);
         }
     }

@@ -1,4 +1,4 @@
-# <img src="src/InoXmlExcel/Assets/InoXmlExcel.png" width="40" height="40" alt=""> PLC XML 转 Excel v1.3.1
+# <img src="src/InoXmlExcel/Assets/InoXmlExcel.png" width="40" height="40" alt=""> PLC XML 转 Excel v1.3.2
 
 将 InoProShop / CODESYS 导出的 Symbolconfiguration XML 转为可筛选、可折叠的 Excel 对接表。
 
@@ -7,6 +7,8 @@
 选择或拖入 XML，可同时拖入一份 InoProShop 全局变量注释表（.xls 或 .xlsx），再点击“导出 Excel”。
 
 ## 导入变量注释
+
+直接打开 XML 即可读取 InoProShop 分组注释（`GrpComment`）。程序优先提取简体中文，顶层只显示标题，成员和数组项按名称与下标显示各自的注释。省略的数组项保留空位，未导出的成员不会挤占其他变量的注释。
 
 也可以在打开 XML 后点击“导入注释表（可选）”。使用导出表的“名称”和“注释”列，无需调整列顺序。匹配成功后自动预览有匹配的变量，可搜索注释，取消“仅预览匹配注释”可查看顶层符号。预览筛选不影响导出范围。
 

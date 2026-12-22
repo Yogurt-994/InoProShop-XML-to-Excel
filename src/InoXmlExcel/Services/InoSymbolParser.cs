@@ -38,9 +38,9 @@ public sealed partial class InoSymbolParser
         result.Tree = new VariableTree(typeMap, result.Warnings);
         foreach (var symbol in result.Symbols)
             result.Tree.Measure(symbol.TypeName);
-        result.HasComments = result.Symbols.Any(x => x.Comment.Length > 0 || x.IndexComments != null)
-            || result.Types.Any(t => t.Comment.Length > 0 || t.IndexComments != null
-                || t.Members.Any(m => m.Comment.Length > 0 || m.IndexComments != null));
+        result.HasComments = result.Symbols.Any(x => x.Comment.Length > 0 || x.IndexComments != null || x.Grouped?.HasChildren == true)
+            || result.Types.Any(t => t.Comment.Length > 0 || t.IndexComments != null || t.Grouped?.HasChildren == true
+                || t.Members.Any(m => m.Comment.Length > 0 || m.IndexComments != null || m.Grouped?.HasChildren == true));
         if (!string.IsNullOrWhiteSpace(commentsPath))
             ElementComments.Apply(result, commentsPath);
         return result;
@@ -77,6 +77,7 @@ public sealed partial class InoSymbolParser
             if (string.IsNullOrWhiteSpace(name))
                 continue;
 
+            var grouped = GroupComment.Read(element, result.Warnings);
             var definition = new PlcTypeDefinition
             {
                 Name = name,
@@ -85,7 +86,8 @@ public sealed partial class InoSymbolParser
                 TypeClass = Attr(element, "typeclass"),
                 Size = IntAttr(element, "size"),
                 NativeSize = IntAttr(element, "nativesize"),
-                Comment = ReadComment(element),
+                Comment = ReadComment(element, grouped),
+                Grouped = grouped,
                 IndexComments = ReadIndexComments(element),
                 BaseType = NullIfEmpty(Attr(element, "basetype")),
                 PouClass = NullIfEmpty(Attr(element, "pouclass"))
@@ -96,6 +98,7 @@ public sealed partial class InoSymbolParser
 
             foreach (var member in element.Elements().Where(x => x.Name.LocalName == "UserDefElement"))
             {
+                var memberGroup = GroupComment.Read(member, result.Warnings);
                 definition.Members.Add(new PlcTypeMember(
                     name,
                     Attr(member, "iecname"),
@@ -103,9 +106,9 @@ public sealed partial class InoSymbolParser
                     IntAttr(member, "byteoffset"),
                     IntAttr(member, "bitoffset"),
                     Attr(member, "vartype"),
-                    ReadComment(member),
+                    ReadComment(member, memberGroup),
                     Attr(member, "directaddress"),
-                    ReadIndexComments(member)));
+                    ReadIndexComments(member)) { Grouped = memberGroup });
             }
 
             if (!map.TryAdd(name, definition))
@@ -147,6 +150,7 @@ public sealed partial class InoSymbolParser
             types.TryGetValue(typeName, out var type);
             var group = ResolveGroup(path);
             var directAddress = Attr(node, "directaddress");
+            var grouped = GroupComment.Read(node, result.Warnings);
             result.Symbols.Add(new PlcSymbol(
                 sequence++,
                 group,
@@ -160,8 +164,8 @@ public sealed partial class InoSymbolParser
                 Attr(node, "access"),
                 directAddress,
                 !string.IsNullOrWhiteSpace(directAddress),
-                ReadComment(node),
-                ReadIndexComments(node)));
+                ReadComment(node, grouped),
+                ReadIndexComments(node)) { Grouped = grouped });
         }
 
         foreach (var child in node.Elements().Where(x => x.Name.LocalName == "Node"))
@@ -187,15 +191,19 @@ public sealed partial class InoSymbolParser
         return bytes % width == 0 ? $"{prefix}{bytes / width}" : $"{prefix[..2]}B{bytes}";
     }
 
-    private static string ReadComment(XElement element)
+    private static string ReadComment(XElement element, GroupComment? grouped = null)
     {
+        if (grouped is { Text.Length: > 0 }) return grouped.Text;
         foreach (var name in new[] { "Comment", "Documentation", "Description" })
         {
-            var value = element.Elements().FirstOrDefault(x =>
-                x.Name.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase) && Attr(x, "index") == "")?.Value;
-            if (!string.IsNullOrWhiteSpace(value)) return NormalizeComment(value);
-            value = Attr(element, name.ToLowerInvariant());
-            if (value.Length > 0) return NormalizeComment(value);
+            foreach (var child in element.Elements().Where(x =>
+                         x.Name.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase) && Attr(x, "index") == ""))
+            {
+                if (child.Elements().Any(e => e.Name.LocalName == "GrpComment") || GroupComment.IsGroup(child.Value)) continue;
+                if (!string.IsNullOrWhiteSpace(child.Value)) return NormalizeComment(child.Value);
+            }
+            var value = Attr(element, name.ToLowerInvariant());
+            if (value.Length > 0 && !GroupComment.IsGroup(value)) return NormalizeComment(value);
         }
         return "";
     }
@@ -208,7 +216,7 @@ public sealed partial class InoSymbolParser
             var index = Attr(child, "index");
             if (index.Length == 0) continue;
             var text = child.Name.LocalName == "Comment" ? NormalizeComment(child.Value) : ReadComment(child);
-            if (text.Length == 0) continue;
+            if (text.Length == 0 || GroupComment.IsGroup(text)) continue;
             var key = index.Trim('[', ']').Replace(" ", "").Replace("][", ",");
             (comments ??= [])[key] = text;
         }
@@ -247,7 +255,7 @@ public sealed partial class InoSymbolParser
     private static string? NullIfEmpty(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
     private static string TrimTypePrefix(string typeName) => typeName.StartsWith("T_", StringComparison.Ordinal) ? typeName[2..] : typeName;
 
-    private static string NormalizeComment(string? comment)
+    internal static string NormalizeComment(string? comment)
     {
         if (string.IsNullOrWhiteSpace(comment))
             return string.Empty;

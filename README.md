@@ -1,4 +1,6 @@
-# <img src="src/InoXmlExcel/Assets/InoXmlExcel.png" width="40" height="40" alt=""> PLC XML 转 Excel v1.3.4
+# <img src="src/InoXmlExcel/Assets/InoXmlExcel.png" width="40" height="40" alt=""> PLC XML 转 Excel v1.3.5
+
+在主窗口按 **F1** 或点击最小化按钮左侧的 **？** 即可打开离线帮助。选择“使用说明”按主题查阅，选择“版本记录”查看每次更新。按 **Esc** 返回主窗口。
 
 将 InoProShop / CODESYS 导出的 Symbolconfiguration XML 转为可筛选、可折叠的 Excel 对接表。
 

@@ -25,6 +25,19 @@ public partial class MainWindow : Window
         GroupFilter.SelectedIndex = 0;
     }
 
+    private void ShowHelp(object sender, ExecutedRoutedEventArgs e) =>
+        new HelpWindow { Owner = this }.ShowDialog();
+
+    private void Minimize_Click(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
+
+    private void ToggleMaximize_Click(object sender, RoutedEventArgs e)
+    {
+        if (WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this);
+        else SystemCommands.MaximizeWindow(this);
+    }
+
+    private void Close_Click(object sender, RoutedEventArgs e) => SystemCommands.CloseWindow(this);
+
     private void ChooseFile_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog

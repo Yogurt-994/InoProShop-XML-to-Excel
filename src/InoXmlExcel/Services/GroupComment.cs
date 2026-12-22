@@ -13,6 +13,18 @@ internal sealed partial class GroupComment
     internal bool HasChildren => _children?.Count > 0;
     internal GroupComment? Child(string key) => _children?.GetValueOrDefault(key);
 
+    internal IEnumerable<(string Path, string Comment)> Flatten(string path)
+    {
+        if (Text.Length > 0) yield return (path, Text);
+        if (_children is null) yield break;
+        foreach (var (key, child) in _children)
+        {
+            var childPath = key.StartsWith("[", StringComparison.Ordinal) ? path + key : path + "." + key;
+            foreach (var item in child.Flatten(childPath))
+                yield return item;
+        }
+    }
+
     internal static GroupComment? Read(XElement element, List<string> warnings)
     {
         foreach (var comment in element.Elements().Where(e => e.Name.LocalName == "Comment" && e.Attribute("index") == null))

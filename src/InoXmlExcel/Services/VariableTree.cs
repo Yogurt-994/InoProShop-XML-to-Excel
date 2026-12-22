@@ -9,8 +9,7 @@ internal sealed class VariableTree(IReadOnlyDictionary<string, PlcTypeDefinition
     private readonly Dictionary<string, Shape> _shapes = [];
     private readonly HashSet<string> _visiting = [];
     private readonly HashSet<string> _unknownAddresses = [];
-    internal IReadOnlyDictionary<string, string> ImportedComments { get; set; }
-        = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    internal Dictionary<string, string> ImportedComments { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     private static bool IsArray(PlcTypeDefinition t) =>
         t.Kind == "TypeArray" && t.BaseType != null && t.Dimensions.Count > 0;
@@ -75,21 +74,34 @@ internal sealed class VariableTree(IReadOnlyDictionary<string, PlcTypeDefinition
         };
     }
 
-    private static string DisplayPath(PlcSymbol symbol) =>
+    internal static string DisplayPath(PlcSymbol symbol) =>
         symbol.FullPath.StartsWith("Application.", StringComparison.OrdinalIgnoreCase)
             ? symbol.FullPath["Application.".Length..] : symbol.FullPath;
 
-    internal IEnumerable<VariableRow> Rows(PlcSymbol symbol)
+    internal IEnumerable<VariableRow> Rows(PlcSymbol symbol, Dictionary<string, string>? pending = null)
     {
         return Walk(symbol.TypeName, symbol.Name, DisplayPath(symbol), symbol.Comment, symbol.IndexComments,
-            symbol.DirectAddress, 0, 0, 1, [], symbol.Grouped);
+            symbol.DirectAddress, 0, 0, 1, [], symbol.Grouped, pending, symbol.Grouped);
     }
 
     private IEnumerable<VariableRow> Walk(string typeName, string name, string path, string comment,
         IReadOnlyDictionary<string, string>? indexed, string address, int bytes, int bits, int depth,
-        HashSet<string> stack, GroupComment? grouped)
+        HashSet<string> stack, GroupComment? grouped, Dictionary<string, string>? pending, GroupComment? declaration)
     {
         types.TryGetValue(typeName, out var type);
+        if (pending != null)
+        {
+            // Only index sparse comments, never every path of a large array.
+            if (declaration?.HasChildren == true)
+                foreach (var note in declaration.Flatten(path)) pending.TryAdd(note.Path, note.Comment);
+            if (type?.Grouped?.HasChildren == true)
+                foreach (var note in type.Grouped.Flatten(path)) pending.TryAdd(note.Path, note.Comment);
+            if (indexed != null)
+                foreach (var (index, text) in indexed) pending.TryAdd($"{path}[{index}]", text);
+            if (type?.IndexComments != null)
+                foreach (var (index, text) in type.IndexComments) pending.TryAdd($"{path}[{index}]", text);
+            pending.Remove(path);
+        }
         var expand = type != null && depth <= 64 && !stack.Contains(typeName);
         var descendants = expand ? Measure(typeName).Rows - 1 : 0;
         var finalAddress = InoSymbolParser.CalculateAddress(address, bytes, bits);
@@ -124,7 +136,7 @@ internal sealed class VariableTree(IReadOnlyDictionary<string, PlcTypeDefinition
                 }
                 foreach (var row in Walk(type.BaseType!, name + suffix, path + suffix, elementComment,
                              null, location, checked((int)(bytes + i * stride)), bits, depth + 1, stack,
-                             grouped?.Child(suffix) ?? type.Grouped?.Child(suffix)))
+                             grouped?.Child(suffix) ?? type.Grouped?.Child(suffix), pending, null))
                     yield return row;
 
                 for (var j = indices.Length - 1; j >= 0; j--)
@@ -144,7 +156,8 @@ internal sealed class VariableTree(IReadOnlyDictionary<string, PlcTypeDefinition
                 foreach (var row in Walk(member.TypeName, member.Name, path + "." + member.Name,
                              member.Comment, member.IndexComments, own ? member.DirectAddress : address,
                              offsetBytes, offsetBits % 8, depth + 1, stack,
-                             grouped?.Child(member.Name) ?? type.Grouped?.Child(member.Name) ?? member.Grouped))
+                             grouped?.Child(member.Name) ?? type.Grouped?.Child(member.Name) ?? member.Grouped,
+                             pending, member.Grouped))
                     yield return row;
             }
         }

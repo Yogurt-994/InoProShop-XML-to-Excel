@@ -83,6 +83,22 @@ public sealed record ExpandedVariable(
     string CalculatedAddress,
     string Comment);
 
+public sealed record UnmatchedComment(string SourcePath, string Comment, string Reason = "", bool FromXml = true)
+{
+    public string Source => FromXml ? "XML" : "注释表";
+    public string CandidatePath { get; init; } = "";
+    public string Action { get; init; } = "检查变量表名、冲突注释和导出范围";
+    public string TargetType { get; init; } = "";
+    public string Address { get; init; } = "";
+    public bool CanAccept => Target != null;
+    internal PlcSymbol? Target { get; init; }
+    public string Status => CanAccept ? "待确认" : DutVerified ? "DUT 已核对" : "待核查";
+    public bool DutVerified { get; init; }
+    internal string[] Cells => [Source, SourcePath, Comment, Status, CandidatePath, TargetType, Address, Reason, Action];
+    internal static readonly string[] Headers = ["来源", "原始路径", "注释内容", "状态", "候选变量", "数据类型", "地址", "原因", "处理建议"];
+    internal static readonly int[] Widths = [13, 50, 44, 17, 48, 23, 18, 38, 50];
+}
+
 public sealed class ParseResult
 {
     public required ProjectMetadata Metadata { get; init; }
@@ -90,15 +106,54 @@ public sealed class ParseResult
     public List<PlcSymbol> Symbols { get; } = [];
     internal VariableTree Tree { get; set; } = null!;
     public long LeafCount => Symbols.Sum(x => Tree.Measure(x.TypeName).Leaves);
-    public bool HasComments { get; internal set; }
-    public string CommentSummary { get; internal set; } = "";
+    internal bool HasSourceComments { get; set; }
+    public bool HasComments => HasSourceComments || MatchedComments.Count > 0;
+    internal int ExternalCount { get; set; }
+    internal int ExternalMatched { get; set; }
+    public string CommentSummary => $"已匹配 {ExternalMatched + AcceptedComments.Count(x => !x.FromXml):N0} / {ExternalCount:N0} 条注释";
     public string CommentWarning { get; internal set; } = "";
     public List<PlcSymbol> MatchedComments { get; } = [];
+    public List<UnmatchedComment> UnmatchedComments { get; } = [];
+    public List<UnmatchedComment> AcceptedComments { get; } = [];
+    internal string ExternalFile { get; set; } = "";
+    internal void RefreshWarning()
+    {
+        if (ExternalFile.Length == 0) return;
+        if (CommentWarning.Length > 0) Warnings.Remove(CommentWarning);
+        var missing = ExternalCount - ExternalMatched - AcceptedComments.Count(x => !x.FromXml);
+        CommentWarning = ExternalCount == 0 ? "注释表中没有非空注释。" : missing == 0 ? "" :
+            $"注释表中有 {missing:N0} 条注释未采用。请查看未匹配注释。";
+        if (CommentWarning.Length > 0) Warnings.Add(CommentWarning);
+    }
     private List<ExpandedVariable>? _expanded;
     public List<ExpandedVariable> ExpandedVariables => _expanded ??= Tree.Leaves(Symbols).ToList();
     public List<string> Warnings { get; } = [];
     public int MappedSymbolCount => Symbols.Count(x => x.HasMapping);
     public int GroupCount => Symbols.Select(x => x.Group).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+
+    internal void SetAccepted(UnmatchedComment item, bool accept)
+    {
+        if (item.Target is not { } target) throw new InvalidOperationException("没有可确认的候选变量。");
+        if (accept)
+        {
+            if (Tree.ImportedComments.ContainsKey(target.FullPath) || !UnmatchedComments.Remove(item))
+                throw new InvalidOperationException("目标已有注释，请重新核对。");
+            Tree.ImportedComments.Add(target.FullPath, item.Comment);
+            AcceptedComments.Add(item);
+            MatchedComments.Add(target);
+        }
+        else
+        {
+            if (!AcceptedComments.Remove(item)) return;
+            Tree.ImportedComments.Remove(target.FullPath);
+            UnmatchedComments.Add(item);
+            MatchedComments.Remove(target);
+        }
+        if (VariableTree.DisplayPath(Symbols[target.Sequence - 1]) == target.FullPath)
+            Symbols[target.Sequence - 1] = Symbols[target.Sequence - 1] with { Comment = accept ? item.Comment : "" };
+        RefreshWarning();
+        _expanded = null;
+    }
 }
 
 public sealed record ExportOptions(

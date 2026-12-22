@@ -1,4 +1,4 @@
-# <img src="src/InoXmlExcel/Assets/InoXmlExcel.png" width="40" height="40" alt=""> PLC XML 转 Excel v1.3.2
+# <img src="src/InoXmlExcel/Assets/InoXmlExcel.png" width="40" height="40" alt=""> PLC XML 转 Excel v1.3.3
 
 将 InoProShop / CODESYS 导出的 Symbolconfiguration XML 转为可筛选、可折叠的 Excel 对接表。
 
@@ -13,6 +13,16 @@
 也可以在打开 XML 后点击“导入注释表（可选）”。使用导出表的“名称”和“注释”列，无需调整列顺序。匹配成功后自动预览有匹配的变量，可搜索注释，取消“仅预览匹配注释”可查看顶层符号。预览筛选不影响导出范围。
 
 优先采用带全局变量表名的路径，也可使用唯一的相对路径。比如 `设备1.状态[0]` 可对应 `Application.GVL_Main.设备1.状态[0]`。同一相对路径出现在多个变量表中时，请加上变量表名。相同路径的冲突注释跳过并提示。
+
+## 审阅未匹配注释
+
+打开符号 XML 后，点击“未匹配注释”并筛选“待确认”。逐条核对原始路径、注释、候选变量、类型和地址。点击“确认匹配”后选择“保存并应用”，再导出 Excel。已确认的注释进入对应变量的注释列。可在“已确认”筛选下撤销，取消或关闭窗口会放弃本次修改。
+
+只有同一父路径、下标相同、名称相近且唯一的空白目标才可确认。多条注释指向同一候选时需先核对源工程。确认记录保存在当前用户的 %LOCALAPPDATA%\InoXmlExcel\Aliases 目录，按工程与文件路径区分。源注释、目标路径、类型或地址变化后需再次确认。
+
+点击“导入 DUT（可选）”可选择同一工程的 ST 文本（.st、.txt、.dut，包含 TYPE … STRUCT … END_STRUCT）或 PLCopen XML 结构体定义。支持以整数声明的数组边界。DUT 中存在而符号 XML 中缺失的成员会标为“DUT 已核对”，仅显示参考类型。请在 InoProShop 符号配置中勾选成员后重新导出 XML，以获取实际路径和地址。
+
+有待处理记录时，两种导出格式均附带“未匹配注释”工作表。可按状态、来源或路径筛选。请在程序内确认别名，修改工作表不会更新本地确认记录。
 
 ## 上位机对接
 
@@ -36,7 +46,7 @@ dotnet run --project .\src\InoXmlExcel\InoXmlExcel.csproj
 
 ```powershell
 dotnet run --project .\src\InoXmlExcel\InoXmlExcel.csproj -- --convert "input.xml" "output.xlsx"
-dotnet run --project .\src\InoXmlExcel\InoXmlExcel.csproj -- --convert "input.xml" "output.xlsx" --comments "comments.xls"
+dotnet run --project .\src\InoXmlExcel\InoXmlExcel.csproj -- --convert "input.xml" "output.xlsx" --comments "comments.xls" --dut "types.st"
 ```
 
 构建和测试：

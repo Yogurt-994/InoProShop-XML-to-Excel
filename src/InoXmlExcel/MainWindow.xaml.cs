@@ -16,6 +16,7 @@ public partial class MainWindow : Window
     private ParseResult? _result;
     private string? _sourcePath;
     private string? _commentsPath;
+    private string? _dutPath;
     private readonly ObservableCollection<PlcSymbol> _visibleSymbols = [];
 
     public MainWindow()
@@ -49,36 +50,53 @@ public partial class MainWindow : Window
             Filter = "Excel 注释表 (*.xls;*.xlsx)|*.xls;*.xlsx"
         };
         if (dialog.ShowDialog(this) == true)
-            _ = LoadXmlAsync(_sourcePath, dialog.FileName);
+            _ = LoadXmlAsync(_sourcePath, dialog.FileName, _dutPath);
     }
 
     private void ClearComments_Click(object sender, RoutedEventArgs e)
     {
-        if (_sourcePath is not null) _ = LoadXmlAsync(_sourcePath);
+        if (_sourcePath is not null) _ = LoadXmlAsync(_sourcePath, null, _dutPath);
     }
 
-    private async Task LoadXmlAsync(string path, string? commentsPath = null)
+    private void ChooseDut_Click(object sender, RoutedEventArgs e)
+    {
+        if (_sourcePath == null) return;
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择同一工程的结构体定义",
+            InitialDirectory = Path.GetDirectoryName(_sourcePath),
+            Filter = "ST 文本或 PLCopen XML|*.st;*.txt;*.dut;*.xml"
+        };
+        if (dialog.ShowDialog(this) == true) _ = LoadXmlAsync(_sourcePath, _commentsPath, dialog.FileName);
+    }
+
+    private void ClearDut_Click(object sender, RoutedEventArgs e)
+    {
+        if (_sourcePath != null) _ = LoadXmlAsync(_sourcePath, _commentsPath);
+    }
+
+    private async Task LoadXmlAsync(string path, string? commentsPath = null, string? dutPath = null)
     {
         SetBusy(true, commentsPath is null ? "正在解析 XML、类型定义和变量映射..." : "正在按变量路径和数组下标匹配注释...");
         try
         {
-            var parsed = await Task.Run(() => _parser.Parse(path, commentsPath));
+            var parsed = await Task.Run(() => _parser.Parse(path, commentsPath, dutPath));
             _result = null;
             _commentsPath = commentsPath;
+            _dutPath = dutPath;
+            DutFileText.Visibility = ClearDutButton.Visibility = dutPath == null ? Visibility.Collapsed : Visibility.Visible;
+            DutFileText.Text = Path.GetFileName(dutPath);
+            DutFileText.ToolTip = dutPath;
+            DutButton.Content = dutPath == null ? "导入 DUT（可选）" : "更换 DUT";
             var loaded = commentsPath is not null ? Visibility.Visible : Visibility.Collapsed;
             CommentsFileText.Visibility = ClearCommentsButton.Visibility = MatchPanel.Visibility = loaded;
             CommentsFileText.Text = Path.GetFileName(commentsPath);
             CommentsFileText.ToolTip = commentsPath;
             CommentsButton.Content = commentsPath is null ? "导入注释表（可选）" : "更换注释表";
-            MatchSummary.Text = parsed.CommentSummary;
-            MatchedOnlyCheck.IsEnabled = parsed.MatchedComments.Count > 0;
-            MatchedOnlyCheck.IsChecked = MatchedOnlyCheck.IsEnabled;
             SearchBox.Clear();
             MappedOnlyCheck.IsChecked = false;
-            CommentNotice.Text = parsed.CommentWarning;
-            if (!parsed.HasComments)
-                CommentNotice.Text += commentsPath is null ? "源文件缺少变量注释，可导入注释表，否则注释列留空。" : "XML 也没有变量注释，注释列将留空。";
-            CommentNotice.Visibility = CommentNotice.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            UpdateReview(parsed);
+            MatchedOnlyCheck.IsChecked = MatchedOnlyCheck.IsEnabled;
             _sourcePath = path;
             FileNameText.Text = Path.GetFileName(path);
             FileNameText.ToolTip = path;
@@ -167,6 +185,30 @@ public partial class MainWindow : Window
 
     private void Filter_Changed(object sender, EventArgs e) => ApplyFilter();
 
+    private void Unmatched_Click(object sender, RoutedEventArgs e)
+    {
+        if (_result == null || new UnmatchedWindow(_result) { Owner = this }.ShowDialog() != true) return;
+        UpdateReview(_result);
+        MatchedOnlyCheck.IsChecked = MatchedOnlyCheck.IsEnabled;
+        ApplyFilter();
+        StatusText.Text = $"已确认 {_result.AcceptedComments.Count} 条别名，重新导出 Excel 即可应用。";
+    }
+
+    private void UpdateReview(ParseResult data)
+    {
+        var accepted = data.AcceptedComments.Count;
+        var pending = data.UnmatchedComments.Count;
+        UnmatchedButton.Visibility = pending + accepted > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UnmatchedButton.Content = $"未匹配注释 {pending:N0}  ·  已确认 {accepted:N0}";
+        MatchedOnlyCheck.IsEnabled = data.MatchedComments.Count > 0;
+        MatchPanel.Visibility = _commentsPath != null || accepted > 0 ? Visibility.Visible : Visibility.Collapsed;
+        MatchSummary.Text = _commentsPath != null ? data.CommentSummary : $"已确认 {accepted:N0} 条 XML 别名";
+        CommentNotice.Text = data.CommentWarning;
+        if (!data.HasComments) CommentNotice.Text += "源文件缺少变量注释，可导入注释表，否则注释列留空。";
+        if (_dutPath != null) CommentNotice.Text += $"DUT 核对到 {data.UnmatchedComments.Count(n => n.DutVerified)} 条未导出成员注释。";
+        CommentNotice.Visibility = CommentNotice.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void ApplyFilter()
     {
         if (_result is null || SearchBox is null || GroupFilter is null || MappedOnlyCheck is null)
@@ -204,7 +246,7 @@ public partial class MainWindow : Window
     private void Window_Drop(object sender, DragEventArgs e)
     {
         if (TryGetFiles(e.Data, out var xml, out var comments))
-            _ = LoadXmlAsync(xml, comments);
+            _ = LoadXmlAsync(xml, comments, xml == _sourcePath && comments != null ? _dutPath : null);
     }
 
     private bool TryGetFiles(IDataObject data, out string xml, out string? comments)
@@ -228,7 +270,8 @@ public partial class MainWindow : Window
     private void SetBusy(bool busy, string? message = null)
     {
         AllowDrop = XmlButton.IsEnabled = !busy;
-        CommentsButton.IsEnabled = ClearCommentsButton.IsEnabled = ExportButton.IsEnabled = !busy && _result is not null;
+        DutButton.IsEnabled = ClearDutButton.IsEnabled = CommentsButton.IsEnabled = ClearCommentsButton.IsEnabled = ExportButton.IsEnabled = !busy && _result is not null;
+        UnmatchedButton.IsEnabled = !busy;
         BusyProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         if (message is not null) StatusText.Text = message;
         Mouse.OverrideCursor = busy ? Cursors.Wait : null;

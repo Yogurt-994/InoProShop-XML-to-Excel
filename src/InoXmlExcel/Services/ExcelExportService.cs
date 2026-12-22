@@ -51,7 +51,9 @@ public sealed class ExcelExportService
         if (options.CreateGroupSheets)
             AddGroupSheets(workbook, data.Symbols);
         if (data.Warnings.Count > 0)
-            AddWarnings(workbook, data.Warnings);
+            AddWarnings(workbook, data);
+        if (data.UnmatchedComments.Count > 0)
+            AddUnmatchedComments(workbook, data.UnmatchedComments);
 
         workbook.Worksheet("导出摘要").SetTabActive();
         workbook.SaveAs(fullPath, validate: true, evaluateFormulae: false);
@@ -600,17 +602,32 @@ public sealed class ExcelExportService
         }
     }
 
-    private static void AddWarnings(XLWorkbook workbook, IReadOnlyList<string> warnings)
+    private static void AddWarnings(XLWorkbook workbook, ParseResult data)
     {
         var ws = workbook.Worksheets.Add("解析提示");
         WriteHeaders(ws, ["序号", "提示"]);
-        for (var i = 0; i < warnings.Count; i++)
+        for (var i = 0; i < data.Warnings.Count; i++)
         {
             ws.Cell(i + 2, 1).Value = i + 1;
-            ws.Cell(i + 2, 2).Value = warnings[i];
+            ws.Cell(i + 2, 2).Value = data.Warnings[i];
         }
-        FinishTable(ws, 2, warnings.Count, "ParseWarnings");
+        FinishTable(ws, 2, data.Warnings.Count, "ParseWarnings");
         SetWidths(ws, [8, 100]);
+    }
+
+    private static void AddUnmatchedComments(XLWorkbook workbook, IReadOnlyList<UnmatchedComment> comments)
+    {
+        var ws = workbook.Worksheets.Add("未匹配注释");
+        WriteHeaders(ws, UnmatchedComment.Headers);
+        for (var i = 0; i < comments.Count; i++)
+        {
+            var cells = comments[i].Cells;
+            for (var j = 0; j < cells.Length; j++) ws.Cell(i + 2, j + 1).Value = cells[j];
+        }
+        var count = UnmatchedComment.Headers.Length;
+        ws.Range(1, 1, 1, count).Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E78");
+        ws.Range(1, 1, comments.Count + 1, count).SetAutoFilter();
+        SetWidths(ws, UnmatchedComment.Widths.Select(w => (double)w).ToArray());
     }
 
     private static void WriteHeaders(IXLWorksheet ws, IReadOnlyList<string> headers)

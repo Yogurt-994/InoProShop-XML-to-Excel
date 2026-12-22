@@ -7,9 +7,8 @@ namespace InoXmlExcel.Services;
 internal static class ElementComments
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
-
     // A blank value is not an instruction to clear an existing XML comment.
-    private static Dictionary<string, string> Read(string path)
+    private static Dictionary<string, string> Read(string path, Dictionary<string, HashSet<string>> conflicts)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
@@ -40,7 +39,12 @@ internal static class ElementComments
                 var text = Cell(comment);
                 if (key.Length == 0 || text.Length == 0) continue;
                 if (!entries.TryAdd(key, text) && entries[key] != text)
-                    entries[key] = ""; // Conflicting duplicate. Never choose by row order.
+                {
+                    if (!conflicts.TryGetValue(key, out var variants))
+                        conflicts[key] = variants = [entries[key]];
+                    variants.Add(text);
+                    entries[key] = "";
+                }
             }
         } while (reader.NextResult());
 
@@ -49,7 +53,7 @@ internal static class ElementComments
         return entries;
     }
 
-    private static string Normalize(string path)
+    internal static string Normalize(string path)
     {
         if (path.StartsWith("Application.", StringComparison.OrdinalIgnoreCase))
             path = path["Application.".Length..];
@@ -60,7 +64,8 @@ internal static class ElementComments
 
     internal static void Apply(ParseResult data, string fileName)
     {
-        var entries = Read(fileName);
+        var conflicts = new Dictionary<string, HashSet<string>>(Names);
+        var entries = Read(fileName, conflicts);
         var targets = new Dictionary<string, Target?>(Names);
         void Consider(string key, PlcSymbol symbol, VariableRow row)
         {
@@ -84,15 +89,12 @@ internal static class ElementComments
         }
 
         var matches = new Dictionary<string, string>(Names);
-        foreach (var (key, target) in targets)
+        var matchedEntries = new HashSet<string>(Names);
+        void Match(string entryKey, Target target, string text)
         {
-            if (target == null || entries[key].Length == 0) continue;
             var row = target.Row;
-            var fullKey = Normalize(row.Path);
-            // A qualified entry wins over an unqualified one, even if it conflicts.
-            if (!Names.Equals(key, fullKey) && entries.ContainsKey(fullKey)) continue;
-            var text = entries[key];
-            matches.Add(row.Path, text);
+            matches[row.Path] = text;
+            matchedEntries.Add(entryKey);
             var preview = target.Symbol with
             {
                 Name = row.Name, FullPath = row.Path, IecType = row.Type,
@@ -103,13 +105,29 @@ internal static class ElementComments
                 data.Symbols[target.Symbol.Sequence - 1] = target.Symbol with { Comment = text };
         }
 
+        foreach (var (key, target) in targets)
+        {
+            if (target == null || entries[key].Length == 0) continue;
+            var fullKey = Normalize(target.Row.Path);
+            // A qualified entry wins over an unqualified one, even if it conflicts.
+            if (!Names.Equals(key, fullKey) && entries.ContainsKey(fullKey)) continue;
+            Match(key, target, entries[key]);
+        }
+
+        foreach (var (key, text) in entries)
+        {
+            if (matchedEntries.Contains(key)) continue;
+            var reason = conflicts.ContainsKey(key) ? "同一路径有不同注释" :
+                !targets.TryGetValue(key, out var target) ? "" :
+                target == null ? "路径对应多个变量" : "已优先采用完整路径";
+            var note = conflicts.TryGetValue(key, out var variants) ? string.Join(" / ", variants) : text;
+            data.UnmatchedComments.Add(new(key, note, reason, false));
+        }
+
         data.Tree.ImportedComments = matches;
-        data.HasComments |= matches.Count > 0;
-        data.CommentSummary = $"已匹配 {matches.Count:N0} / {entries.Count:N0} 条注释";
-        if (entries.Count == 0)
-            data.CommentWarning = "注释表中没有非空注释。";
-        else if (entries.Count > matches.Count)
-            data.CommentWarning = $"有 {entries.Count - matches.Count:N0} 条注释未采用。请检查变量路径、全局变量表名和重复注释。";
-        if (data.CommentWarning.Length > 0) data.Warnings.Add(data.CommentWarning);
+        data.ExternalFile = Path.GetFullPath(fileName).ToUpperInvariant();
+        data.ExternalCount = entries.Count;
+        data.ExternalMatched = matches.Count;
+        data.RefreshWarning();
     }
 }

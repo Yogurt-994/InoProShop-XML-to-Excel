@@ -9,7 +9,7 @@ namespace InoXmlExcel.Services;
 
 public sealed partial class InoSymbolParser
 {
-    public ParseResult Parse(string filePath, string? commentsPath = null)
+    public ParseResult Parse(string filePath, string? commentsPath = null, string? dutPath = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         if (!File.Exists(filePath))
@@ -38,11 +38,12 @@ public sealed partial class InoSymbolParser
         result.Tree = new VariableTree(typeMap, result.Warnings);
         foreach (var symbol in result.Symbols)
             result.Tree.Measure(symbol.TypeName);
-        result.HasComments = result.Symbols.Any(x => x.Comment.Length > 0 || x.IndexComments != null || x.Grouped?.HasChildren == true)
+        result.HasSourceComments = result.Symbols.Any(x => x.Comment.Length > 0 || x.IndexComments != null || x.Grouped?.HasChildren == true)
             || result.Types.Any(t => t.Comment.Length > 0 || t.IndexComments != null || t.Grouped?.HasChildren == true
                 || t.Members.Any(m => m.Comment.Length > 0 || m.IndexComments != null || m.Grouped?.HasChildren == true));
         if (!string.IsNullOrWhiteSpace(commentsPath))
             ElementComments.Apply(result, commentsPath);
+        CommentReview.Analyze(result, dutPath);
         return result;
     }
 
@@ -61,7 +62,7 @@ public sealed partial class InoSymbolParser
             Path.GetFullPath(filePath));
     }
 
-    private static Dictionary<string, PlcTypeDefinition> ReadTypes(XElement root, ParseResult result)
+    internal static Dictionary<string, PlcTypeDefinition> ReadTypes(XElement root, ParseResult result)
     {
         var map = new Dictionary<string, PlcTypeDefinition>(StringComparer.Ordinal);
         var typeList = Child(root, "TypeList");

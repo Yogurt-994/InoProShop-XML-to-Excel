@@ -13,15 +13,27 @@ public partial class App : Application
         {
             try
             {
-                if (e.Args.Length != 3 && (e.Args.Length != 5 || e.Args[3] != "--comments"))
-                    throw new ArgumentException("用法：--convert input.xml output.xlsx [--comments comments.xls]");
-                if (e.Args.Length == 5 && string.Equals(Path.GetFullPath(e.Args[2]), Path.GetFullPath(e.Args[4]), StringComparison.OrdinalIgnoreCase))
-                    throw new ArgumentException("输出文件不能覆盖注释表。");
-                var parsed = new InoSymbolParser().Parse(e.Args[1], e.Args.Length == 5 ? e.Args[4] : null);
+                string? comments = null, dut = null;
+                var output = Path.GetFullPath(e.Args[2]);
+                for (var i = 3; i < e.Args.Length; i += 2)
+                {
+                    if (i + 1 >= e.Args.Length) throw new ArgumentException("缺少文件路径。");
+                    if (e.Args[i] == "--comments" && comments == null) comments = e.Args[i + 1];
+                    else if (e.Args[i] == "--dut" && dut == null) dut = e.Args[i + 1];
+                    else throw new ArgumentException("用法：--convert input.xml output.xlsx [--comments comments.xls] [--dut types.st]");
+                }
+                if (new[] { e.Args[1], comments, dut }.Any(f => f != null && output.Equals(Path.GetFullPath(f), StringComparison.OrdinalIgnoreCase)))
+                    throw new ArgumentException("输出文件不能覆盖输入文件。");
+                var parsed = new InoSymbolParser().Parse(e.Args[1], comments, dut);
                 new ExcelExportService().Export(parsed, e.Args[2], new ExportOptions());
                 var reportPath = e.Args[2] + ".comments.txt";
-                if (e.Args.Length == 5)
-                    File.WriteAllText(reportPath, parsed.CommentSummary + Environment.NewLine + string.Join(Environment.NewLine, parsed.Warnings));
+                if (comments != null || dut != null || parsed.AcceptedComments.Count + parsed.UnmatchedComments.Count > 0)
+                {
+                    var lines = new List<string>();
+                    if (comments != null) lines.Add(parsed.CommentSummary);
+                    lines.Add($"未匹配 {parsed.UnmatchedComments.Count} 条，其中待确认 {parsed.UnmatchedComments.Count(n => n.CanAccept)} 条，DUT 已核对 {parsed.UnmatchedComments.Count(n => n.DutVerified)} 条。已确认 {parsed.AcceptedComments.Count} 条。");
+                    File.WriteAllLines(reportPath, lines.Concat(parsed.Warnings));
+                }
                 Shutdown(0);
             }
             catch (Exception ex)

@@ -85,10 +85,82 @@ internal static class InterfaceWorkbook
                 if (overflow.Count != 0) Write("上位机对接", overflow);
                 if (options.CreateGroupSheets)
                     foreach (var group in symbols.GroupBy(x => x.Group)) Write("组_" + group.Key, group);
+                if (data.UnmatchedComments.Count > 0)
+                    WriteUnmatched(book, sheets, data.UnmatchedComments, used);
             }
             File.Move(temp, path, overwrite: true);
         }
         finally { File.Delete(temp); }
+    }
+
+    private static void WriteUnmatched(
+        WorkbookPart book, Sheets sheets, IReadOnlyList<UnmatchedComment> comments, ISet<string> used)
+    {
+        var part = book.AddNewPart<WorksheetPart>();
+        sheets.Append(new DocumentFormat.OpenXml.Spreadsheet.Sheet
+        {
+            Id = book.GetIdOfPart(part),
+            SheetId = (uint)sheets.ChildElements.Count + 1,
+            Name = ExcelExportService.UniqueSheetName("未匹配注释", used)
+        });
+        using var xml = XmlWriter.Create(part.GetStream(FileMode.Create, FileAccess.Write),
+            new XmlWriterSettings { Encoding = new UTF8Encoding(false), CloseOutput = true });
+        const string ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        xml.WriteStartDocument();
+        xml.WriteStartElement("worksheet", ns);
+        xml.WriteStartElement("sheetViews");
+        xml.WriteStartElement("sheetView");
+        xml.WriteAttributeString("workbookViewId", "0");
+        xml.WriteStartElement("pane");
+        xml.WriteAttributeString("ySplit", "1");
+        xml.WriteAttributeString("topLeftCell", "A2");
+        xml.WriteAttributeString("activePane", "bottomLeft");
+        xml.WriteAttributeString("state", "frozen");
+        xml.WriteEndElement();
+        xml.WriteEndElement();
+        xml.WriteEndElement();
+        xml.WriteStartElement("cols");
+        for (var i = 0; i < UnmatchedComment.Headers.Length; i++)
+        {
+            xml.WriteStartElement("col");
+            xml.WriteAttributeString("min", (i + 1).ToString(CultureInfo.InvariantCulture));
+            xml.WriteAttributeString("max", (i + 1).ToString(CultureInfo.InvariantCulture));
+            xml.WriteAttributeString("width", UnmatchedComment.Widths[i].ToString(CultureInfo.InvariantCulture));
+            xml.WriteAttributeString("customWidth", "1");
+            xml.WriteEndElement();
+        }
+        xml.WriteEndElement();
+        xml.WriteStartElement("sheetData");
+        WriteUnmatchedRow(xml, 1, UnmatchedComment.Headers, true);
+        for (var i = 0; i < comments.Count; i++)
+            WriteUnmatchedRow(xml, i + 2, comments[i].Cells, false);
+        xml.WriteEndElement();
+        xml.WriteStartElement("autoFilter");
+        xml.WriteAttributeString("ref", $"A1:{(char)('A' + UnmatchedComment.Headers.Length - 1)}{comments.Count + 1}");
+        xml.WriteEndElement();
+        xml.WriteEndElement();
+        xml.WriteEndDocument();
+    }
+
+    private static void WriteUnmatchedRow(XmlWriter xml, int row, IReadOnlyList<string> cells, bool header)
+    {
+        xml.WriteStartElement("row");
+        xml.WriteAttributeString("r", row.ToString(CultureInfo.InvariantCulture));
+        for (var i = 0; i < cells.Count; i++)
+        {
+            xml.WriteStartElement("c");
+            xml.WriteAttributeString("r", ((char)('A' + i)).ToString() + row);
+            if (header) xml.WriteAttributeString("s", "1");
+            if (cells[i].Length > 0)
+            {
+                xml.WriteAttributeString("t", "inlineStr");
+                xml.WriteStartElement("is");
+                xml.WriteElementString("t", cells[i]);
+                xml.WriteEndElement();
+            }
+            xml.WriteEndElement();
+        }
+        xml.WriteEndElement();
     }
 
     private static Stylesheet Styles()

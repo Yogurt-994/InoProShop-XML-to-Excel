@@ -1,0 +1,143 @@
+using ClosedXML.Excel;
+using InoXmlExcel.Models;
+using InoXmlExcel.Services;
+
+namespace InoXmlExcel.Tests;
+
+public sealed class CommentReviewTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("ino-review-").FullName;
+    private string Xml => Path.Combine(_dir, "test.xml");
+    private string Excel => Path.Combine(_dir, "notes.xlsx");
+    private string Output => Path.Combine(_dir, "output.xlsx");
+    private readonly InoSymbolParser _parser = new();
+
+    public CommentReviewTests()
+    {
+        File.WriteAllText(Xml, """
+            <Symbolconfiguration><TypeList>
+            <TypeSimple name="T_BOOL" iecname="BOOL" size="1"/>
+            <TypeArray name="Flags" basetype="T_BOOL" iecname="ARRAY [1..2] OF BOOL" size="2"><ArrayDim minrange="1" maxrange="2"/></TypeArray>
+            <TypeUserDef name="T_Zone" iecname="Zone" size="4" pouclass="STRUCTURE">
+            <UserDefElement iecname="RunBtn" type="Flags" byteoffset="2"/>
+            <UserDefElement iecname="ManulTime" type="T_BOOL" byteoffset="0"/>
+            </TypeUserDef></TypeList>
+            <NodeList><Node name="Application"><Node name="GVL">
+            <Node name="Unit" type="T_Zone" directaddress="%MB100"/>
+            <Node name="Other" type="T_Zone" directaddress="%MB200"/>
+            </Node></Node></NodeList></Symbolconfiguration>
+            """);
+    }
+
+    private ParseResult Import(params (string Path, string Text)[] entries)
+    {
+        using var book = new XLWorkbook();
+        var sheet = book.AddWorksheet("GVL");
+        sheet.Cell(1, 1).Value = "名称";
+        sheet.Cell(1, 2).Value = "注释";
+        int row = 2;
+        foreach (var entry in entries)
+        {
+            sheet.Cell(row, 1).Value = entry.Path;
+            sheet.Cell(row++, 2).Value = entry.Text;
+        }
+        book.SaveAs(Excel);
+        return _parser.Parse(Xml, Excel);
+    }
+
+    [Fact]
+    public void ConfirmedAlias_RestoresOnlyForSameSourceAndTarget_AndCanBeRevoked()
+    {
+        var data = Import(("Unit.RunButton[2]", "启动"));
+        var note = Assert.Single(data.UnmatchedComments);
+        Assert.Equal("GVL.Unit.RunBtn[2]", note.CandidatePath);
+        Assert.Equal("%MB103", note.Address);
+        Assert.All(data.ExpandedVariables, r => Assert.Empty(r.Comment));
+        AliasStore.Save(data, new HashSet<UnmatchedComment> { note });
+        Assert.Equal("%MB103", Assert.Single(data.ExpandedVariables, r => r.Comment == "启动").CalculatedAddress);
+        Assert.Empty(data.Warnings);
+        var restored = _parser.Parse(Xml, Excel);
+        Assert.Single(restored.AcceptedComments);
+        Assert.Empty(restored.UnmatchedComments);
+        Assert.Contains("1 / 1", restored.CommentSummary);
+        var source = File.ReadAllText(Xml);
+        File.WriteAllText(Xml, source.Replace("%MB100", "%MB110"));
+        Assert.Empty(_parser.Parse(Xml, Excel).AcceptedComments);
+        File.WriteAllText(Xml, source);
+        Assert.Empty(Import(("Unit.RunButton[2]", "内容已变")).AcceptedComments);
+        AliasStore.Save(restored, new HashSet<UnmatchedComment>());
+        Assert.All(restored.ExpandedVariables, r => Assert.Empty(r.Comment));
+        Assert.Empty(Import(("Unit.RunButton[2]", "启动")).AcceptedComments);
+    }
+
+    [Fact]
+    public void AmbiguousAliases_OccupiedVariables_AndOutOfRangeIndicesAreBlocked()
+    {
+        var data = Import(("Unit.ManualTime", "手动时间"), ("Unit.ManulTim", "工时"),
+            ("Unit.RunButton[1]", "启动"), ("Unit.RunBtn[1]", "原文"), ("Unit.RunButton[3]", "越界"));
+        Assert.Equal(4, data.UnmatchedComments.Count);
+        Assert.All(data.UnmatchedComments, n => Assert.False(n.CanAccept));
+        Assert.Equal(2, data.UnmatchedComments.Count(n => n.Reason.Contains("同一候选")));
+        Assert.Equal("原文", Assert.Single(data.MatchedComments).Comment);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BothExports_KeepPendingItems_AndWriteAcceptedTextOnlyOnItsOwnInstance(bool legacy)
+    {
+        var data = Import(("Unit.ManualTime", "手动时间"), ("Unit.Missing", "缺失"));
+        var note = Assert.Single(data.UnmatchedComments, n => n.CanAccept);
+        Assert.Empty(data.AcceptedComments);
+        data.SetAccepted(note, true);
+        new ExcelExportService().Export(data, Output, new ExportOptions(LegacyFormat: legacy));
+        using var book = new XLWorkbook(Output);
+        var sheet = book.Worksheet("未匹配注释");
+        Assert.Equal(2, sheet.RowsUsed().Count());
+        Assert.Equal("Unit.Missing", sheet.Cell("B2").GetString());
+        Assert.Equal("待核查", sheet.Cell("D2").GetString());
+        Assert.Equal("处理建议", sheet.Cell("I1").GetString());
+        Assert.True(sheet.AutoFilter.IsEnabled);
+        Assert.Contains(book.Worksheets, ws => ws.CellsUsed().Any(c => c.GetString() == "手动时间"));
+        Assert.Equal("Application.GVL.Unit.ManulTime", Assert.Single(data.ExpandedVariables, r => r.Comment == "手动时间").VariablePath);
+    }
+
+    [Theory]
+    [InlineData(".st", "TYPE Zone : STRUCT (*备注*) bFlag : ARRAY [1..2] OF BOOL; END_STRUCT END_TYPE")]
+    [InlineData(".xml", "<project><dataType name='Zone'><baseType><struct><variable name='bFlag'><type><array><dimension lower='1' upper='2'/><baseType><BOOL/></baseType></array></type></variable></struct></baseType></dataType></project>")]
+    public void Dut_ProvidesBoundCheckedTypesWithoutCreatingRowsOrAddresses(string extension, string source)
+    {
+        var original = Import(("Unit.bFlag[1]", "有效"), ("Unit.bFlag[3]", "越界"));
+        var dut = Path.Combine(_dir, "definitions" + extension);
+        File.WriteAllText(dut, source);
+        var data = _parser.Parse(Xml, Excel, dut);
+        var check = Assert.Single(data.UnmatchedComments, n => n.DutVerified);
+        Assert.Equal("BOOL", check.TargetType);
+        Assert.Empty(check.Address);
+        Assert.Equal("有效", check.Comment);
+        Assert.False(check.CanAccept);
+        Assert.Equal(original.ExpandedVariables.ToArray(), data.ExpandedVariables.ToArray());
+    }
+
+    [Fact]
+    public void XmlAlias_IsNeverAutoAppliedBeforeConfirmation()
+    {
+        File.WriteAllText(Xml, File.ReadAllText(Xml).Replace("directaddress=\"%MB100\"/>", """
+            directaddress="%MB100"><Comment><![CDATA[<GrpComment><GrpComment_zh-cn><Sub/>{k:["manualtime"],s:{0:"手动时间"}}</GrpComment_zh-cn></GrpComment>]]></Comment></Node>
+            """));
+        var data = _parser.Parse(Xml);
+        var item = Assert.Single(data.UnmatchedComments);
+        Assert.True(item.CanAccept);
+        Assert.All(data.ExpandedVariables, r => Assert.Empty(r.Comment));
+        data.SetAccepted(item, true);
+        Assert.Equal("%MB100", Assert.Single(data.ExpandedVariables, r => r.Comment == "手动时间").CalculatedAddress);
+        data.SetAccepted(item, false);
+        Assert.All(data.ExpandedVariables, r => Assert.Empty(r.Comment));
+    }
+
+    public void Dispose()
+    {
+        foreach (var file in Directory.EnumerateFiles(_dir)) File.Delete(file);
+        Directory.Delete(_dir);
+    }
+}
